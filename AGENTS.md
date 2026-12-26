@@ -35,7 +35,7 @@ MCP or other agent integrations, importers, or compatibility layers.
 - Runtime: DSH Desktop `0.3.0-rc.5` (`desktop` profile). DSH docs are at
   `F:\\DSH\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh\\docs\\`
   (readable with the `read` tool even though PowerShell cannot enter an asar).
-- No build step: ESM JavaScript. Run `npm test` (19 tests at v0.1.0) and
+- No build step: ESM JavaScript. Run `npm test` (19 tests at v0.1.2) and
   `node --check` for sync. Avoid new runtime dependencies; only
   `@deepseek-ai/schemastery` is used.
 - Source changes are not shipped until the bundle is reloaded in DSH

@@ -501,6 +501,8 @@ test('the manifest is a DSH bundle with a client half and the expected locale/ic
   assert.equal(packageJson.dsh.client.platform, 'web')
   assert.equal(packageJson.exports['./client'], './client.js')
   assert.match(packageJson.engines.dsh, /0\.3\.0-rc\.5/)
+  const clientSource = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  assert.match(clientSource, new RegExp(`id: ['"]${packageJson.name.replace('/', '\\/')}['"]`))
   const patch = fs.readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
   assert.match(patch, /id: dsh-memory/)
   assert.match(patch, /name: '@rgdsgz\/dsh-memory'/)

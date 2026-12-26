@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-memory',
+  id: '@rgdsgz/dsh-memory',
   factory(require) {
     const React = require('react')
     const h = React.createElement
