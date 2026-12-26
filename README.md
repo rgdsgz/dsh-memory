@@ -85,6 +85,8 @@ dsh plugin --profile desktop add <本仓库的绝对路径>
 - 命令行安装：`dsh plugin --profile dsh-memory-cli-test add @rgdsgz/dsh-memory`
   已在全新 profile 中成功安装，`dsh --profile dsh-memory-cli-test --dump-config`
   能组合出 `id: dsh-memory` 的 bundle 条目，退出码 0。
+- 服务器公开后，`dsh plugin --profile dsh-memory-gh-test add github:rgdsgz/dsh-memory`
+  在另一个全新 profile 中也成功安装，并能通过 `--dump-config` 看到同一个 bundle 条目。
 - `npm test`：19 项全部通过。
 
 自动摘要的请求/解析/写回路径由测试中的假 `ctx.llm` 覆盖。首版只做本地关键词检索，没有 embedding 检索或删除记忆的工具。
