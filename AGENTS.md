@@ -27,6 +27,11 @@ MCP or other agent integrations, importers, or compatibility layers.
   assistant text) to the session model through DSH. The cursor advances only
   after every memory write succeeds. Failed runs leave it unchanged.
   Per-workspace async summary work is queued.
+- A direct user request to remember a fact (for example “请记住” or “remember
+  this”) bypasses the 120-character short-transcript threshold. The prompt
+  context also tells the model to call `memory_save` immediately in that turn,
+  even for a short message. This detection is a best-effort phrase match over
+  direct user messages only.
 - All file writes are temporary-file + rename. Write paths must reject
   traversal and unsafe ids.
 
@@ -35,7 +40,7 @@ MCP or other agent integrations, importers, or compatibility layers.
 - Runtime: DSH Desktop `0.3.0-rc.5` (`desktop` profile). DSH docs are at
   `F:\\DSH\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh\\docs\\`
   (readable with the `read` tool even though PowerShell cannot enter an asar).
-- No build step: ESM JavaScript. Run `npm test` (19 tests at v0.1.2) and
+- No build step: ESM JavaScript. Run `npm test` (20 tests at v0.1.3) and
   `node --check` for sync. Avoid new runtime dependencies; only
   `@deepseek-ai/schemastery` is used.
 - Source changes are not shipped until the bundle is reloaded in DSH

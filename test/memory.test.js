@@ -8,11 +8,12 @@ import { findWorkspaceForSession, resolveEligibleWorkspace, sessionCreatedAt } f
 import { MEMORY_INDEX, MemoryStore, defaultDataDir, normalizeMemoryId } from '../lib/store.js'
 import { renderMemoryContext } from '../lib/prompt.js'
 import { createMemoryTools } from '../lib/tools.js'
-import { clampTranscript, extractTranscript } from '../lib/transcript.js'
+import { clampTranscript, extractTranscript, hasExplicitRememberRequest } from '../lib/transcript.js'
 import { Config as PluginConfig } from '../index.js'
 import {
   applySummaryItems,
   buildSummaryMessages,
+  MIN_TRANSCRIPT_CHARS,
   parseSummaryResponse,
   summarizeSession,
 } from '../lib/summarizer.js'
@@ -259,6 +260,8 @@ test('the prompt context is a compact generated index and can be truncated', (t)
   assert.match(rendered, new RegExp('\\[' + memory.id + '\\] Release convention'))
   assert.match(rendered, /memory_search/)
   assert.match(rendered, /Never store passwords/i)
+  assert.match(rendered, /memory_save immediately/)
+  assert.match(rendered, /even when the message is short/i)
 
   const short = renderMemoryContext(store, workspace, { maxChars: 300 })
   assert.match(short, /index truncated/)
@@ -278,6 +281,10 @@ test('transcripts include direct user and assistant text but not synthetic conte
   assert.match(transcript, /ASSISTANT:\nI will remember it\./)
   assert.doesNotMatch(transcript, /injected|ignored/)
   assert.equal(extractTranscript(undefined), '')
+  assert.equal(hasExplicitRememberRequest([userEvent('Please remember the release convention.')]), true)
+  assert.equal(hasExplicitRememberRequest([userEvent('请记住这个约定')]), true)
+  assert.equal(hasExplicitRememberRequest([assistantEvent('I will remember it.')]), false)
+  assert.equal(hasExplicitRememberRequest([userEvent('hello there')]), false)
 
   const long = 'a'.repeat(1_000)
   const clamped = clampTranscript(long, 200)
@@ -362,6 +369,49 @@ test('summarizeSession skips short or up-to-date sessions without requesting a m
   })
   assert.equal(upToDate.status, 'up-to-date')
   assert.equal(calls, 0)
+})
+
+test('a short explicit remember request bypasses the summary threshold', async (t) => {
+  const { store } = makeStore(t)
+  const workspace = { id: 'ws-explicit-remember', path: 'D:\\project', title: 'Project', sessionIds: [] }
+  store.ensureState()
+  store.ensureWorkspace(workspace)
+  const events = [userEvent('请记住：发布前必须运行 npm test。'), assistantEvent('好的，已记住。')]
+  assert.ok(extractTranscript(events).length < MIN_TRANSCRIPT_CHARS)
+
+  let calls = 0
+  const llm = {
+    async prepareCall(config) {
+      calls += 1
+      return {
+        config: { ...config },
+        async *stream() {
+          yield {
+            type: 'block-end',
+            index: 0,
+            block: {
+              type: 'text',
+              text: JSON.stringify([{ title: 'Short explicit remember', content: 'Run npm test before release.', type: 'feedback' }]),
+            },
+          }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      }
+    },
+  }
+
+  const result = await summarizeSession({
+    store,
+    workspace,
+    llm,
+    cursor: 0,
+    modelSelection: { provider: 'deepseek', model: 'deepseek-chat' },
+    session: { id: 's-explicit-remember', seq: 2, readEvents: async () => events },
+  })
+  assert.equal(result.status, 'saved')
+  assert.equal(calls, 1)
+  assert.equal(store.getSessionCursor('s-explicit-remember'), 2)
+  assert.equal(store.listMemories(workspace.id).length, 1)
 })
 
 test('plugin config only exposes the autoSummarize switch', () => {

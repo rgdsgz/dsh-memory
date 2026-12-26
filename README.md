@@ -14,7 +14,7 @@ DSH Desktop 专用的本地工作区记忆插件：同一个 DSH 工作区里的
 - 四个工具：`memory_search`、`memory_read`、`memory_list`、`memory_save`。
 - 把工作区的 `MEMORY.md` 索引作为动态系统提示上下文注入可用会话；全文记忆按需读取。
 - 自动摘要使用**当前会话的模型与 DSH 凭据**（通过 DSH 自己的 `ctx.llm` 服务调用），不需要用户填写 API Key；本版不提供 API Key、API 地址或模型名的配置。
-- 每轮对话结束后，把新对话提炼成工作区记忆。
+- 每轮对话结束后，把新对话提炼成工作区记忆；不足 120 字符的短对话会和下一轮合并。用户明确说“记住 / 不要忘记”等请求时，会跳过这个阈值立即摘要，系统提示还会要求模型当轮调用 `memory_save`。
 - 参考 Claude Code 的记忆文件思路：一个 `MEMORY.md` 索引加若干带 frontmatter 的主题 Markdown 文件；但路径、归属和安装边界完全按 DSH 重做。
 
 ## 安装
@@ -50,6 +50,7 @@ dsh plugin --profile desktop add <本仓库的绝对路径>
 - 默认开启。每轮对话结束后，用**该会话当前选择的模型**自动总结新对话；修改在下一轮生效。
 - 自动摘要由 DSH 的 LLM 服务鉴权与调用，插件不读取、不保存 provider 的密钥。
 - 如果该会话没有模型选择，跳过自动摘要，游标保持不动。
+- 对话不足 120 字符时先累积到下一轮；但用户明确要求记住时（如“请记住”“不要忘记”）不受此限制，系统提示也会要求模型立即调用 `memory_save`。
 
 `memory_search`、`memory_read`、`memory_list` 和 `memory_save` 始终可用，且不调用模型或网络。
 
@@ -87,9 +88,9 @@ dsh plugin --profile desktop add <本仓库的绝对路径>
   能组合出 `id: dsh-memory` 的 bundle 条目，退出码 0。
 - 服务器公开后，`dsh plugin --profile dsh-memory-gh-test add github:rgdsgz/dsh-memory`
   在另一个全新 profile 中也成功安装，并能通过 `--dump-config` 看到同一个 bundle 条目。
-- `npm test`：19 项全部通过。
+- `npm test`：20 项全部通过。
 
-自动摘要的请求/解析/写回路径由测试中的假 `ctx.llm` 覆盖。首版只做本地关键词检索，没有 embedding 检索或删除记忆的工具。
+自动摘要的请求/解析/写回路径由测试中的假 `ctx.llm` 覆盖。首版只做本地关键词检索，没有 embedding 检索或删除记忆的工具。短对话的 120 字符阈值有单元测试覆盖，用户明确要求记住时绕过阈值的路径也有测试覆盖。
 
 ## 开发
 
