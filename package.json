@@ -1,11 +1,31 @@
 {
-  "name": "dsh-memory",
+  "name": "@rgdsgz/dsh-memory",
   "version": "0.1.0",
-  "private": true,
   "description": "Local, workspace-scoped persistent memory for DeepSeek Harness Desktop.",
   "license": "Apache-2.0",
+  "author": "rgdsgz",
+  "homepage": "https://github.com/rgdsgz/dsh-memory#readme",
+  "bugs": {
+    "url": "https://github.com/rgdsgz/dsh-memory/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rgdsgz/dsh-memory.git"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "memory",
+    "workspace-memory",
+    "persistent-memory"
+  ],
   "type": "module",
   "main": "./index.js",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -21,7 +41,8 @@
     "docs",
     "icon.svg",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE"
   ],
   "engines": {
     "dsh": ">=0.3.0-rc.5 <0.4.0"

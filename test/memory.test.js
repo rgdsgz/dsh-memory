@@ -495,7 +495,7 @@ test('session summaries skip when the session has no model selection', async (t)
 
 test('the manifest is a DSH bundle with a client half and the expected locale/icon exports', () => {
   const packageJson = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-  assert.equal(packageJson.name, 'dsh-memory')
+  assert.equal(packageJson.name, '@rgdsgz/dsh-memory')
   assert.equal(packageJson.type, 'module')
   assert.equal(packageJson.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(packageJson.dsh.client.platform, 'web')
@@ -503,5 +503,5 @@ test('the manifest is a DSH bundle with a client half and the expected locale/ic
   assert.match(packageJson.engines.dsh, /0\.3\.0-rc\.5/)
   const patch = fs.readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
   assert.match(patch, /id: dsh-memory/)
-  assert.match(patch, /name: dsh-memory/)
+  assert.match(patch, /name: '@rgdsgz\/dsh-memory'/)
 })

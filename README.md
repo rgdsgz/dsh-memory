@@ -2,6 +2,8 @@
 
 DSH Desktop 专用的本地工作区记忆插件：同一个 DSH 工作区里的会话可以共享一份持久记忆。
 
+仓库：<https://github.com/rgdsgz/dsh-memory> · npm：`@rgdsgz/dsh-memory`
+
 - **只属于 DSH**：不使用 Claude Code、Codex 或任何其他 agent 的记忆文件。
 - **工作区级**：记忆按 DSH `workspaceRegistry` 的 workspace id 保存；同一工作区的会话共享，不同工作区隔离。
 - **只服务安装后的会话**：首次加载时记录安装边界，安装前创建的会话不会被注入、调用工具或自动总结；重启 DSH 不会改变这个边界。
@@ -17,16 +19,29 @@ DSH Desktop 专用的本地工作区记忆插件：同一个 DSH 工作区里的
 
 ## 安装
 
-本仓库本身就是一个 DSH bundle（入口在 `package.json` 的 `dsh` 字段和
-`cordis.patch.yml`）。在 DSH Desktop 的插件管理 / 本地插件安装中选择本目录，
-或在已安装 `dsh` CLI 的环境中运行：
+要求 DSH Desktop `0.3.0-rc.5`（`desktop` profile）。如果终端里还没有 `dsh`
+命令，先在 DSH Desktop 顶部菜单打开 **应用 → 管理 dsh 命令… → 安装**
+（Windows 上只需做一次）。
+
+从 npm 安装：
+
+```sh
+dsh plugin --profile desktop add @rgdsgz/dsh-memory
+```
+
+也可以直接从公开的 GitHub 仓库安装（本插件是纯 ESM，没有构建步骤）：
+
+```sh
+dsh plugin --profile desktop add github:rgdsgz/dsh-memory
+```
+
+本地开发时也可以安装本仓库目录本身：
 
 ```sh
 dsh plugin --profile desktop add <本仓库的绝对路径>
 ```
 
-当前 DSH Desktop 使用的 profile 是 `desktop`。安装或修改后按插件管理提示重启 /
-刷新 DSH。
+安装或修改后按插件管理提示重启 / 刷新 DSH。
 
 ## 设置
 
@@ -67,6 +82,9 @@ dsh plugin --profile desktop add <本仓库的绝对路径>
 - 新建一个安装后的会话：上下文出现 `Persistent workspace memory for: dsh-memory`；模型成功调用 `memory_save` 保存测试记忆，并成功调用 `memory_list` 取回它的 id。
 - 安装前创建的旧会话调用 `memory_list` 被拒绝，提示为 `inactive for sessions created before the plugin was installed`。
 - 默认的会话模型摘要路径：新建会话发送一条普通消息，DSH 通过 `ctx.llm` 使用该会话的模型生成摘要并写入工作区记忆，游标前进。
+- 命令行安装：`dsh plugin --profile dsh-memory-cli-test add @rgdsgz/dsh-memory`
+  已在全新 profile 中成功安装，`dsh --profile dsh-memory-cli-test --dump-config`
+  能组合出 `id: dsh-memory` 的 bundle 条目，退出码 0。
 - `npm test`：19 项全部通过。
 
 自动摘要的请求/解析/写回路径由测试中的假 `ctx.llm` 覆盖。首版只做本地关键词检索，没有 embedding 检索或删除记忆的工具。
@@ -94,4 +112,5 @@ npm test
 
 ## License
 
-Apache-2.0
+Apache-2.0。它在 MIT 的基础上增加了明确的专利许可和声明义务；完整条款见
+`LICENSE`，版权与声明见 `NOTICE`。

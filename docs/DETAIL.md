@@ -64,6 +64,21 @@ session (direct human messages and assistant text) to the current session's
 model through DSH. Search, reading, listing, and manual saving never call a
 model and work offline.
 
+## Install
+
+If the `dsh` command is not available yet, open the DSH Desktop application
+menu and choose **Manage dsh Command… → Install** once. Then run:
+
+```sh
+dsh plugin --profile desktop add @rgdsgz/dsh-memory
+```
+
+The public GitHub source is also installable without a build step:
+
+```sh
+dsh plugin --profile desktop add github:rgdsgz/dsh-memory
+```
+
 Each session keeps its own event cursor in `state.json`. A cursor only moves
 after a successful model response has been parsed and every suggested memory
 write has succeeded; a failed run leaves it unchanged. If the session has no

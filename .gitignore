@@ -2,3 +2,11 @@ node_modules/
 .DS_Store
 *.log
 coverage/
+.env
+.env.*
+.npmrc
+*.tgz
+*.cpuprofile
+Thumbs.db
+.idea/
+.vscode/
