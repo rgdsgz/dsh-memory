@@ -11,8 +11,8 @@ DSH Desktop 专用的本地工作区记忆插件：同一个 DSH 工作区里的
 
 - 四个工具：`memory_search`、`memory_read`、`memory_list`、`memory_save`。
 - 把工作区的 `MEMORY.md` 索引作为动态系统提示上下文注入可用会话；全文记忆按需读取。
-- 在设置页配置记忆模型的 API 地址、模型名、自动摘要开关和 API key。
-- 每轮对话结束后，用你自己的 API key 调用 OpenAI 兼容的 `chat/completions` 接口，把新对话提炼成工作区记忆。
+- 自动摘要使用**当前会话的模型与 DSH 凭据**（通过 DSH 自己的 `ctx.llm` 服务调用），不需要用户填写 API Key；本版不提供 API Key、API 地址或模型名的配置。
+- 每轮对话结束后，把新对话提炼成工作区记忆。
 - 参考 Claude Code 的记忆文件思路：一个 `MEMORY.md` 索引加若干带 frontmatter 的主题 Markdown 文件；但路径、归属和安装边界完全按 DSH 重做。
 
 ## 安装
@@ -30,16 +30,13 @@ dsh plugin --profile desktop add <本仓库的绝对路径>
 
 ## 设置
 
-打开 **设置 → 记忆**：
+打开 **设置 → 记忆**，只有「自动总结新对话」开关和「保存设置」按钮：
 
-1. 可选：修改 API 地址和模型名（默认 `https://api.deepseek.com` / `deepseek-chat`）。
-2. 粘贴 API key 并点「保存 Key」。它保存在 DSH Credentials 的
-   `DSH_MEMORY_API_KEY` 引用下，不会出现在普通配置或日志里。
-3. 保持或关闭「自动总结新对话」。
-4. 点「保存设置」。
+- 默认开启。每轮对话结束后，用**该会话当前选择的模型**自动总结新对话；修改在下一轮生效。
+- 自动摘要由 DSH 的 LLM 服务鉴权与调用，插件不读取、不保存 provider 的密钥。
+- 如果该会话没有模型选择，跳过自动摘要，游标保持不动。
 
-不配置 API key 时，`memory_search`、`memory_read`、`memory_list` 和
-`memory_save` 仍可正常使用；只是不会自动总结对话。
+`memory_search`、`memory_read`、`memory_list` 和 `memory_save` 始终可用，且不调用模型或网络。
 
 ## 数据位置与边界
 
@@ -57,20 +54,22 @@ dsh plugin --profile desktop add <本仓库的绝对路径>
 
 - 安装边界在每次启动时保持不变，损坏时采取“失败关闭”策略（重新建立一个更晚的边界，不会猜测旧边界）。
 - 会话归属只通过 `ctx.workspaceRegistry` 的 `sessionIds` 判断，不用 cwd 猜测。
-- 摘要游标只保存在本地 `state.json`，每轮到 `agent/turn-stopping` 后防抖触发，成功保存后才前进；同一工作区的异步摘要会排队串行执行。没有 key 时不发起网络请求。
-- 除了调用你配置的记忆模型接口外，插件不向任何地方发送数据。
+- 摘要游标只保存在本地 `state.json`，每轮到 `agent/turn-stopping` 后防抖触发，成功保存后才前进；同一工作区的异步摘要会排队串行执行。
+- 摘要只通过 DSH 的 `ctx.llm` 服务发给当前会话的模型；插件不保存会话密钥，也不把数据发到其他地址。
+- 只有新产生的、仍未摘要的用户/助手文本会发送给摘要模型；工具输出和系统注入的上下文不会发送。
 
 ## 已验证
 
 2026-12-26 在本机 DSH Desktop `0.3.0-rc.5` 的 `desktop` profile 中实测：
 
 - 通过插件管理从本目录安装成功，出现在「已安装插件」中，Host 端工具与客户端设置页均已加载。
-- **设置 → 记忆** 页面正常渲染；保存设置、保存临时 API key（显示掩码）以及移除 key 均成功，测试后 key 已移除。
+- **设置 → 记忆** 页面正常渲染；「自动总结新对话」可以保存。
 - 新建一个安装后的会话：上下文出现 `Persistent workspace memory for: dsh-memory`；模型成功调用 `memory_save` 保存测试记忆，并成功调用 `memory_list` 取回它的 id。
-- 安装前创建的当前这个旧会话调用 `memory_list` 被拒绝，提示为 `inactive for sessions created before the plugin was installed`。
-- `npm test`：18 项全部通过。
+- 安装前创建的旧会话调用 `memory_list` 被拒绝，提示为 `inactive for sessions created before the plugin was installed`。
+- 默认的会话模型摘要路径：新建会话发送一条普通消息，DSH 通过 `ctx.llm` 使用该会话的模型生成摘要并写入工作区记忆，游标前进。
+- `npm test`：19 项全部通过。
 
-自动摘要的请求/解析/写回路径由测试中的假 `fetch` 覆盖，没有用真实计费 API key 发起网络请求。首版只做本地关键词检索，没有 embedding 检索或删除记忆的工具。
+自动摘要的请求/解析/写回路径由测试中的假 `ctx.llm` 覆盖。首版只做本地关键词检索，没有 embedding 检索或删除记忆的工具。
 
 ## 开发
 
@@ -90,7 +89,7 @@ npm test
 - `lib/context.js`：工作区归属与安装边界判定。
 - `lib/prompt.js`：系统提示中的记忆索引。
 - `lib/transcript.js`：仅提取人类用户与助手文本。
-- `lib/summarizer.js`：调用记忆模型并写回记忆。
+- `lib/summarizer.js`：通过 `ctx.llm` 调用当前会话模型并写回记忆。
 - `client.js`：设置页 UI。
 
 ## License

@@ -9,9 +9,9 @@ import { MEMORY_INDEX, MemoryStore, defaultDataDir, normalizeMemoryId } from '..
 import { renderMemoryContext } from '../lib/prompt.js'
 import { createMemoryTools } from '../lib/tools.js'
 import { clampTranscript, extractTranscript } from '../lib/transcript.js'
+import { Config as PluginConfig } from '../index.js'
 import {
   applySummaryItems,
-  buildChatCompletionsUrl,
   buildSummaryMessages,
   parseSummaryResponse,
   summarizeSession,
@@ -286,14 +286,6 @@ test('transcripts include direct user and assistant text but not synthetic conte
   assert.equal(clampTranscript('short', 200), 'short')
 })
 
-test('the chat completions URL is derived from the configured base URL', () => {
-  assert.equal(buildChatCompletionsUrl('https://api.deepseek.com/'), 'https://api.deepseek.com/chat/completions')
-  assert.equal(buildChatCompletionsUrl('http://localhost:8080/v1/chat/completions'), 'http://localhost:8080/v1/chat/completions')
-  assert.throws(() => buildChatCompletionsUrl(''), /not configured/)
-  assert.throws(() => buildChatCompletionsUrl('ftp://example.com'), /must use http/)
-  assert.throws(() => buildChatCompletionsUrl('not a url'), /invalid/)
-})
-
 test('model answers are parsed defensively', () => {
   const parsed = parseSummaryResponse('```json\n[{"title":"A","content":"body","type":"reference","tags":["x","x"]}]\n```')
   assert.equal(parsed.length, 1)
@@ -343,91 +335,162 @@ test('summary items create, revise by id, and merge duplicate titles', (t) => {
   assert.equal(fresh.description, 'fresh')
 })
 
-test('summarizeSession sends only new events and advances the cursor after saving', async (t) => {
-  let clock = 1_000
-  const { store } = makeStore(t, () => clock)
-  const workspace = { id: 'ws-summary', path: 'D:\\project', title: 'Project', sessionIds: ['s-summary'] }
-  store.ensureState()
-  store.ensureWorkspace(workspace)
-
-  const transcript = 'USER:\n' + 'Remember that releases require a green test run. '.repeat(5) +
-    '\n\nASSISTANT:\nNoted — I will follow the release convention.'
-  const events = [userEvent('Remember that releases require a green test run. '.repeat(5)), assistantEvent('Noted — I will follow the release convention.')]
-  assert.ok(transcript.length > 120)
-
-  let calls = 0
-  const fakeFetch = async (url, init) => {
-    calls += 1
-    assert.equal(url, 'https://example.invalid/chat/completions')
-    assert.equal(init.method, 'POST')
-    assert.equal(init.headers.Authorization, 'Bearer secret-key')
-    const body = JSON.parse(init.body)
-    assert.equal(body.model, 'test-model')
-    assert.match(body.messages[1].content, /green test run/)
-    return {
-      ok: true,
-      json: async () => ({ choices: [{ message: { content: JSON.stringify([{ title: 'Release checks', content: 'Releases require a green test run.', type: 'project' }]) } }] }),
-    }
-  }
-
-  const session = {
-    id: 's-summary',
-    seq: 2,
-    readEvents: async (from, to) => {
-      assert.equal(from, 0)
-      assert.equal(to, 2)
-      return events
-    },
-  }
-  const result = await summarizeSession({
-    store, workspace, session, cursor: 0, apiKey: 'secret-key',
-    baseUrl: 'https://example.invalid', model: 'test-model', fetchImpl: fakeFetch,
-  })
-  assert.equal(result.status, 'saved')
-  assert.equal(result.cursor, 2)
-  assert.equal(calls, 1)
-  assert.equal(store.getSessionCursor('s-summary'), 2)
-  assert.equal(store.listMemories(workspace.id).length, 1)
-  assert.equal(store.listMemories(workspace.id)[0].originSessionId, 's-summary')
-})
-
-test('summarizeSession skips short or up-to-date sessions without network calls', async (t) => {
+test('summarizeSession skips short or up-to-date sessions without requesting a model call', async (t) => {
   const { store } = makeStore(t)
   const workspace = { id: 'ws-skip', path: 'D:\\project', title: 'Project', sessionIds: [] }
   store.ensureState()
   store.ensureWorkspace(workspace)
   let calls = 0
-  const fetchImpl = async () => { calls += 1; throw new Error('must not be called') }
+  const llm = {
+    async prepareCall() {
+      calls += 1
+      throw new Error('must not prepare a call')
+    },
+  }
+  const modelSelection = { provider: 'deepseek', model: 'deepseek-chat' }
 
   const short = await summarizeSession({
-    store, workspace, apiKey: 'k', baseUrl: 'https://example.invalid', model: 'm', fetchImpl,
+    store, workspace, llm, modelSelection,
     cursor: 0, session: { id: 's-api', seq: 1, readEvents: async () => [userEvent('hi')] },
   })
   assert.equal(short.status, 'too-short')
   assert.equal(store.getSessionCursor('s-api'), 0)
 
   const upToDate = await summarizeSession({
-    store, workspace, apiKey: 'k', baseUrl: 'https://example.invalid', model: 'm', fetchImpl,
+    store, workspace, llm, modelSelection,
     cursor: 3, session: { id: 's-api', seq: 3, readEvents: async () => { throw new Error('must not read') } },
   })
   assert.equal(upToDate.status, 'up-to-date')
   assert.equal(calls, 0)
 })
 
-test('a failed model request does not advance the summary cursor', async (t) => {
+test('plugin config only exposes the autoSummarize switch', () => {
+  const config = PluginConfig({})
+  assert.equal(config.autoSummarize.get(), true)
+  assert.equal('summarySource' in config, false)
+  assert.equal('baseUrl' in config, false)
+  assert.equal('model' in config, false)
+})
+
+test('summarizeSession asks the session LLM by default and advances the cursor after saving', async (t) => {
   const { store } = makeStore(t)
-  const workspace = { id: 'ws-fail', path: 'D:\\project', title: 'Project', sessionIds: [] }
+  const workspace = { id: 'ws-session-model', path: 'D:\\project', title: 'Project', sessionIds: [] }
+  store.ensureState()
+  store.ensureWorkspace(workspace)
+  const answer = JSON.stringify([{
+    title: 'Session model summary',
+    description: 'A durable fact from the session model.',
+    type: 'project',
+    content: 'Releases require a green test run.',
+    tags: ['release'],
+  }])
+  let seenConfig = null
+  let seenOptions = null
+  const llm = {
+    async prepareCall(config, signal) {
+      seenConfig = config
+      assert.equal(signal?.aborted, false)
+      return {
+        config: { ...config },
+        async *stream(options) {
+          seenOptions = options
+          yield { type: 'block-start', index: 0, blockType: 'text' }
+          yield { type: 'text-delta', index: 0, text: 'partial' }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: answer } }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      }
+    },
+  }
+  const session = {
+    id: 's-session-model',
+    seq: 2,
+    readEvents: async (from, to) => {
+      assert.equal(from, 0)
+      assert.equal(to, 2)
+      return [
+        userEvent('Remember that releases require a green test run. '.repeat(5)),
+        assistantEvent('Noted — I will follow the release convention.'),
+      ]
+    },
+  }
+  const result = await summarizeSession({
+    store,
+    workspace,
+    session,
+    cursor: 0,
+    modelSelection: { provider: 'deepseek', model: 'deepseek-chat' },
+    llm,
+  })
+  assert.equal(result.status, 'saved')
+  assert.deepEqual(seenConfig, { provider: 'deepseek', model: 'deepseek-chat' })
+  assert.equal(seenOptions.provider, 'deepseek')
+  assert.equal(seenOptions.model, 'deepseek-chat')
+  assert.match(seenOptions.system, /long-term memory/)
+  assert.equal(seenOptions.messages[0].role, 'user')
+  assert.equal(seenOptions.messages[0].content[0].type, 'text')
+  assert.match(seenOptions.messages[0].content[0].text, /green test run/)
+  assert.equal(store.getSessionCursor('s-session-model'), 2)
+  assert.equal(store.listMemories(workspace.id).length, 1)
+  assert.equal(store.listMemories(workspace.id)[0].title, 'Session model summary')
+})
+
+test('a session-model stream error leaves the summary cursor unchanged', async (t) => {
+  const { store } = makeStore(t)
+  const workspace = { id: 'ws-session-fail', path: 'D:\\project', title: 'Project', sessionIds: [] }
   store.ensureState()
   store.ensureWorkspace(workspace)
   const session = {
-    id: 's-fail', seq: 2,
+    id: 's-session-fail',
+    seq: 2,
     readEvents: async () => [userEvent('x'.repeat(200)), assistantEvent('y'.repeat(50))],
   }
-  const fetchImpl = async () => ({ ok: false, status: 500, text: async () => 'upstream failed' })
+  const llm = {
+    async prepareCall(config) {
+      return {
+        config,
+        async *stream() {
+          yield { type: 'finish', reason: { kind: 'error', failure: { message: 'provider quota exceeded' } } }
+        },
+      }
+    },
+  }
   await assert.rejects(() => summarizeSession({
-    store, workspace, session, cursor: 0, apiKey: 'k', baseUrl: 'https://example.invalid', model: 'm', fetchImpl,
-  }), /HTTP 500/)
-  assert.equal(store.getSessionCursor('s-fail'), 0)
+    store,
+    workspace,
+    session,
+    cursor: 0,
+    modelSelection: { provider: 'deepseek', model: 'deepseek-chat' },
+    llm,
+  }), /provider quota exceeded/)
+  assert.equal(store.getSessionCursor('s-session-fail'), 0)
+})
+
+test('session summaries skip when the session has no model selection', async (t) => {
+  const { store } = makeStore(t)
+  const workspace = { id: 'ws-no-model', path: 'D:\\project', title: 'Project', sessionIds: [] }
+  store.ensureState()
+  store.ensureWorkspace(workspace)
+  let calls = 0
+  const result = await summarizeSession({
+    store,
+    workspace,
+    session: {
+      id: 's-no-model',
+      seq: 2,
+      readEvents: async () => [userEvent('x'.repeat(200)), assistantEvent('y'.repeat(50))],
+    },
+    cursor: 0,
+    llm: {
+      async prepareCall() {
+        calls += 1
+        throw new Error('must not prepare a call')
+      },
+    },
+  })
+  assert.equal(result.status, 'no-session-model')
+  assert.equal(calls, 0)
+  assert.equal(store.getSessionCursor('s-no-model'), 0)
 })
 
 test('the manifest is a DSH bundle with a client half and the expected locale/icon exports', () => {

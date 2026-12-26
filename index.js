@@ -7,25 +7,14 @@ import { summarizeSession } from './lib/summarizer.js'
 import { createMemoryTools } from './lib/tools.js'
 
 export const name = 'dsh-memory'
-export const inject = ['tools', 'systemPrompt', 'workspaceRegistry', 'credentials']
+export const inject = ['tools', 'systemPrompt', 'workspaceRegistry', 'llm']
 
-export const CREDENTIAL_REF = 'DSH_MEMORY_API_KEY'
-export const DEFAULT_BASE_URL = 'https://api.deepseek.com'
-export const DEFAULT_MODEL = 'deepseek-chat'
 export const SUMMARY_DEBOUNCE_MS = 1200
 
 export const Config = z.object({
-  baseUrl: z.string()
-    .default(DEFAULT_BASE_URL)
-    .description('OpenAI-compatible API base URL for the memory model.')
-    .volatile(),
-  model: z.string()
-    .default(DEFAULT_MODEL)
-    .description('Model name used for automatic memory summaries.')
-    .volatile(),
   autoSummarize: z.boolean()
     .default(true)
-    .description('Summarize new conversation into workspace memory after turns. Requires an API key in DSH Credentials.')
+    .description('Summarize new conversation into workspace memory after turns using the current session model.')
     .volatile(),
 })
 
@@ -43,10 +32,19 @@ function warn(...args) {
   }
 }
 
+function currentModelSelection(agent) {
+  try {
+    const selection = agent?.model?.current?.()
+    if (!selection?.provider || !selection?.model) return null
+    return { provider: selection.provider, model: selection.model }
+  } catch {
+    return null
+  }
+}
+
 export function apply(ctx, config = {}) {
   const store = new MemoryStore({ rootDir: defaultDataDir(process.env) })
   const workspaceRegistry = ctx.workspaceRegistry
-  const credentials = ctx.credentials
 
   // First load creates the installation boundary. The file is never reset on
   // later loads, so a DSH restart does not make older sessions eligible.
@@ -105,30 +103,28 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  async function run(session) {
+  async function run(session, agent = null) {
     running.add(session.id)
     try {
       const auto = readConfig(config, 'autoSummarize')
       if (auto === false) return
       const resolved = resolveEligibleWorkspace(workspaceRegistry, store, session)
       if (!resolved.ok) return
+      const modelSelection = currentModelSelection(agent)
+      if (!modelSelection) {
+        warn('automatic summary skipped: the current session has no model selection')
+        return
+      }
 
       await serializeWorkspace(resolved.workspace.id, async () => {
         const cursor = store.getSessionCursor(session.id)
-        const credential = await credentials.resolve(CREDENTIAL_REF)
-        const apiKey = credential?.value
-        if (!apiKey) return
-
-        const baseUrl = readConfig(config, 'baseUrl') || DEFAULT_BASE_URL
-        const model = readConfig(config, 'model') || DEFAULT_MODEL
         await summarizeSession({
           store,
           workspace: resolved.workspace,
           session,
           cursor,
-          apiKey,
-          baseUrl,
-          model,
+          llm: ctx.llm,
+          modelSelection,
         })
       })
     } catch (error) {
@@ -138,22 +134,22 @@ export function apply(ctx, config = {}) {
       const next = pending.get(session.id)
       if (next) {
         pending.delete(session.id)
-        schedule(next)
+        schedule(next.session, next.agent)
       }
     }
   }
 
-  function schedule(session) {
+  function schedule(session, agent = null) {
     if (!session?.id) return
     const previous = timers.get(session.id)
     if (previous) clearTimeout(previous)
     const timer = setTimeout(() => {
       timers.delete(session.id)
       if (running.has(session.id)) {
-        pending.set(session.id, session)
+        pending.set(session.id, { session, agent })
         return
       }
-      void run(session)
+      void run(session, agent)
     }, SUMMARY_DEBOUNCE_MS)
     // Do not keep a test process or a shutting-down host alive for a summary.
     if (typeof timer.unref === 'function') timer.unref()
@@ -167,7 +163,7 @@ export function apply(ctx, config = {}) {
         if (!session?.id) return
         const resolved = resolveEligibleWorkspace(workspaceRegistry, store, session)
         if (!resolved.ok) return
-        schedule(session)
+        schedule(session, payload.agent)
       } catch (error) {
         warn('could not schedule a summary:', error?.message ?? error)
       }

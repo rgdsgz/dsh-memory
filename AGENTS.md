@@ -18,14 +18,15 @@ MCP or other agent integrations, importers, or compatibility layers.
   `~/.claude`, `~/.claude-mem`, `~/.codex` or another agent's memory files.
   `memory/*.md` is the source of truth; `MEMORY.md` and `index/entries.json` are
   derived and rebuilt after every write.
-- The API key lives only in DSH Credentials under `DSH_MEMORY_API_KEY`. Never
-  write it to config, Markdown, state files, logs, or test fixtures. Without a
-  key, search/read/list/manual save must work offline and automatic
-  summarization must make no network request.
+- Automatic summaries use the current session's DSH model:
+  `agent.model.current()` supplies the provider/model and `ctx.llm.prepareCall`
+  + `prepared.stream` make the call through DSH. There is no API-key or
+  custom-endpoint configuration option. If the session has no model
+  selection, skip. Search/read/list/manual save never call a model.
 - Summaries only send new eligible session text (direct user messages and
-  assistant text) to the configured OpenAI-compatible endpoint. The cursor
-  advances only after every memory write succeeds. Failed or missing-key runs
-  leave it unchanged. Per-workspace async summary work is queued.
+  assistant text) to the session model through DSH. The cursor advances only
+  after every memory write succeeds. Failed runs leave it unchanged.
+  Per-workspace async summary work is queued.
 - All file writes are temporary-file + rename. Write paths must reject
   traversal and unsafe ids.
 
@@ -34,7 +35,7 @@ MCP or other agent integrations, importers, or compatibility layers.
 - Runtime: DSH Desktop `0.3.0-rc.5` (`desktop` profile). DSH docs are at
   `F:\\DSH\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh\\docs\\`
   (readable with the `read` tool even though PowerShell cannot enter an asar).
-- No build step: ESM JavaScript. Run `npm test` (18 tests at v0.1.0) and
+- No build step: ESM JavaScript. Run `npm test` (19 tests at v0.1.0) and
   `node --check` for sync. Avoid new runtime dependencies; only
   `@deepseek-ai/schemastery` is used.
 - Source changes are not shipped until the bundle is reloaded in DSH

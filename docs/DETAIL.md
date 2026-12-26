@@ -15,7 +15,7 @@ its sessions can read and update.
   workspace receives no workspace memory.
 - Memory is stored only under `$DSH_HOME/storages/dsh-memory`. It never reads
   `~/.claude`, `~/.codex`, or any other agent's files, and it does not use the
-  network except when you configure an API key and enable automatic summaries.
+  network except when automatic summaries call the current session's model.
 
 ## Storage layout
 
@@ -50,32 +50,33 @@ for eligible sessions. Full memory files are read on demand.
 ## Settings
 
 Open **Settings → Memory** (or the settings section shown on this plugin's
-page) to set:
+page). The page has one setting: whether to **automatically summarize new
+conversation** after a turn ends. It is on by default.
 
-- API base URL (default `https://api.deepseek.com`);
-- model name (default `deepseek-chat`);
-- whether to automatically summarize new conversation after a turn ends;
-- the memory-model API key.
-
-The API key is stored in DSH Credentials under the reference
-`DSH_MEMORY_API_KEY`; it is never written into `state.json` or the plugin's
-configuration file.
+Automatic summaries use the current session's model. The plugin takes the
+session's current provider and model selection (`agent.model.current()`) and
+calls DSH's own `ctx.llm` service. DSH owns the provider credentials; this
+plugin never reads or stores them. There is no API-key, base-URL, or model-name
+setting in this version.
 
 Automatic summarization sends only the new, unsummarized part of an eligible
-session (direct human messages and assistant text) to the configured
-OpenAI-compatible `/chat/completions` endpoint. Search, reading, listing, and
-manual saving work without an API key or network access.
+session (direct human messages and assistant text) to the current session's
+model through DSH. Search, reading, listing, and manual saving never call a
+model and work offline.
 
 Each session keeps its own event cursor in `state.json`. A cursor only moves
 after a successful model response has been parsed and every suggested memory
-write has succeeded; a failed or missing-key run leaves it unchanged. Summary
-jobs are queued per workspace so concurrent sessions cannot overlap their
-read/index/apply cycle. `MEMORY.md` is a bounded, generated index; the full
-memory text is never injected into the prompt.
+write has succeeded; a failed run leaves it unchanged. If the session has no
+model selection, the summary is skipped. Summary jobs are queued per workspace
+so concurrent sessions cannot overlap their read/index/apply cycle. `MEMORY.md`
+is a bounded, generated index; the full memory text is never injected into the
+prompt.
 
 Validated against DSH Desktop `0.3.0-rc.5` on 2026-12-26: installation through
-the plugin manager, the settings page (settings save, API key save/remove), a
-new session receiving the memory context and successfully calling
-`memory_save`/`memory_list`, and an install-before session being refused by
-`memory_list`. Automatic summarization is covered with a mock fetch in the
-unit tests; no paid model request was made during validation.
+the plugin manager, the settings page, a new session receiving the memory
+context and successfully calling `memory_save`/`memory_list`, and an
+install-before session being refused by `memory_list`. Automatic summarization
+is covered with a fake `ctx.llm` in the unit tests. After removing the
+API-key option, a live session-model summary was also verified: a new session's
+normal user turn caused DSH's `ctx.llm` to produce and save a memory file,
+with the session cursor advancing only after the write.
