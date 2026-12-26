@@ -1,0 +1,444 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+
+import { findWorkspaceForSession, resolveEligibleWorkspace, sessionCreatedAt } from '../lib/context.js'
+import { MEMORY_INDEX, MemoryStore, defaultDataDir, normalizeMemoryId } from '../lib/store.js'
+import { renderMemoryContext } from '../lib/prompt.js'
+import { createMemoryTools } from '../lib/tools.js'
+import { clampTranscript, extractTranscript } from '../lib/transcript.js'
+import {
+  applySummaryItems,
+  buildChatCompletionsUrl,
+  buildSummaryMessages,
+  parseSummaryResponse,
+  summarizeSession,
+} from '../lib/summarizer.js'
+
+function removeTree(dir) {
+  try {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const target = path.join(dir, entry.name)
+      if (entry.isDirectory()) removeTree(target)
+      else fs.unlinkSync(target)
+    }
+    fs.rmdirSync(dir)
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error
+  }
+}
+
+function makeStore(t, now = () => 10_000) {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-memory-test-'))
+  // fs.rmSync(..., {recursive:true}) crashes Node 25 on Windows when a
+  // directory still contains a CJK-named file, so clean up component-wise.
+  t.after(() => removeTree(rootDir))
+  return { rootDir, store: new MemoryStore({ rootDir, now }) }
+}
+
+function userEvent(text) {
+  return {
+    type: 'user/message',
+    data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] },
+  }
+}
+
+function assistantEvent(text) {
+  return {
+    type: 'assistant/message',
+    data: { message: { role: 'assistant', content: [{ type: 'text', text }] } },
+  }
+}
+
+test('defaultDataDir is derived only from DSH_HOME', () => {
+  const home = path.join(os.tmpdir(), 'custom-dsh-home')
+  assert.equal(defaultDataDir({ DSH_HOME: home }), path.join(home, 'storages', 'dsh-memory'))
+  assert.equal(defaultDataDir({}), path.join(os.homedir(), '.dsh', 'storages', 'dsh-memory'))
+})
+
+test('the installation boundary is persisted and survives a new store instance', (t) => {
+  let clock = 1_000
+  const { rootDir, store } = makeStore(t, () => clock)
+  assert.equal(store.ensureState().installedAt, 1_000)
+  assert.deepEqual(store.ensureState().sessions, {})
+
+  clock = 5_000
+  const restarted = new MemoryStore({ rootDir, now: () => clock })
+  assert.equal(restarted.ensureState().installedAt, 1_000)
+  assert.equal(JSON.parse(fs.readFileSync(store.statePath, 'utf8')).installedAt, 1_000)
+})
+
+test('a damaged state fails closed by moving the old boundary aside', (t) => {
+  let clock = 1_000
+  const { store, rootDir } = makeStore(t, () => clock)
+  fs.mkdirSync(rootDir, { recursive: true })
+  fs.writeFileSync(store.statePath, 'not json', 'utf8')
+  const state = store.ensureState()
+  assert.equal(state.installedAt, 1_000)
+  const backups = fs.readdirSync(rootDir).filter(name => name.startsWith('state.json.invalid-'))
+  assert.equal(backups.length, 1)
+  assert.equal(fs.readFileSync(path.join(rootDir, backups[0]), 'utf8'), 'not json')
+})
+
+test('only sessions created after install and attached to a workspace are eligible', (t) => {
+  const { store } = makeStore(t, () => 10_000)
+  store.ensureState()
+  const workspace = { id: 'ws-1', path: 'D:\\project', title: 'Project', sessionIds: ['new', 'old'] }
+  const registry = { list: () => [workspace] }
+
+  assert.equal(sessionCreatedAt({ header: { createdAt: 10_000 } }), 10_000)
+  assert.equal(sessionCreatedAt({ header: { createdAt: '1970-01-01T00:00:01.000Z' } }), 1_000)
+
+  const fresh = resolveEligibleWorkspace(registry, store, { id: 'new', header: { createdAt: 10_000 } })
+  assert.equal(fresh.ok, true)
+  assert.equal(fresh.workspace.id, 'ws-1')
+  assert.equal(fs.existsSync(path.join(store.workspaceDir('ws-1'), 'memory', MEMORY_INDEX)), true)
+
+  const old = resolveEligibleWorkspace(registry, store, { id: 'old', header: { createdAt: 9_999 } })
+  assert.deepEqual(old, { ok: false, reason: 'before-install' })
+
+  const ungrouped = resolveEligibleWorkspace(registry, store, {
+    id: 'not-in-workspace',
+    header: { createdAt: 20_000, cwd: 'D:\\project' },
+  })
+  assert.deepEqual(ungrouped, { ok: false, reason: 'no-workspace' })
+  assert.equal(findWorkspaceForSession(registry, 'not-in-workspace'), undefined)
+  assert.equal(findWorkspaceForSession(registry, 'new'), workspace)
+  assert.deepEqual(
+    resolveEligibleWorkspace(registry, store, { id: 'new', header: {} }),
+    { ok: false, reason: 'no-created-at' },
+  )
+  assert.deepEqual(resolveEligibleWorkspace(registry, store, null), { ok: false, reason: 'no-session' })
+})
+
+test('memory tools use the same eligibility gate and return schema-shaped values', async (t) => {
+  const { store } = makeStore(t, () => 10_000)
+  store.ensureState()
+  const workspace = { id: 'ws-tools', path: 'D:\\project', title: 'Project', sessionIds: ['new', 'old'] }
+  const registry = { list: () => [workspace] }
+  const tools = Object.fromEntries(
+    createMemoryTools({ store, workspaceRegistry: registry }).map(tool => [tool.name, tool]),
+  )
+  const fresh = { agent: { session: { id: 'new', header: { createdAt: 10_000 } } } }
+  const old = { agent: { session: { id: 'old', header: { createdAt: 9_999 } } } }
+
+  await assert.rejects(() => tools.memory_list.execute({}, old), /inactive for sessions created before/)
+
+  const saved = await tools.memory_save.execute({
+    title: 'Tool CRUD test',
+    content: 'Searchable tag content for tools',
+    type: 'feedback',
+    tags: ['check'],
+  }, fresh)
+  assert.equal(saved.action, 'created')
+
+  const search = await tools.memory_search.execute({ query: 'Searchable' }, fresh)
+  assert.equal(search.total, 1)
+  assert.deepEqual(search.matches[0].tags, ['check'])
+  assert.match(tools.memory_search.output.render({}, search)[0].text, /memory match/)
+
+  const read = await tools.memory_read.execute({ id: saved.id }, fresh)
+  assert.equal(read.content, 'Searchable tag content for tools')
+  await assert.rejects(() => tools.memory_read.execute({ id: 'missing-id' }, fresh), /was not found/)
+
+  const list = await tools.memory_list.execute({}, fresh)
+  assert.equal(list.total, 1)
+  assert.equal(list.memories[0].title, 'Tool CRUD test')
+
+  const updated = await tools.memory_save.execute({
+    id: saved.id,
+    title: 'Tool CRUD test',
+    content: 'Changed content for tools',
+    type: 'project',
+  }, fresh)
+  assert.equal(updated.action, 'updated')
+  assert.equal(updated.type, 'project')
+})
+
+test('memory files use frontmatter, are listed, searchable, updatable and deletable', (t) => {
+  let clock = 1_000
+  const { store } = makeStore(t, () => clock)
+  const workspace = { id: 'ws-crud', path: 'D:\\project', title: 'Project', createdAt: '2026-01-01T00:00:00.000Z' }
+  store.ensureState()
+  store.ensureWorkspace(workspace)
+
+  const created = store.createMemory(workspace.id, {
+    title: 'Architecture decisions',
+    content: '# Storage\n\nUse local Markdown files for workspace memory.',
+    type: 'project',
+    tags: ['Architecture', 'local', 'architecture'],
+  }, { sessionId: 's-1' })
+  assert.match(created.id, /^architecture-decisions-[0-9a-f]{8}$/)
+  assert.deepEqual(created.tags, ['Architecture', 'local'])
+  assert.equal(created.originSessionId, 's-1')
+  assert.equal(created.createdAt, '1970-01-01T00:00:01.000Z')
+
+  const file = path.join(store.memoryDir(workspace.id), `${created.id}.md`)
+  const text = fs.readFileSync(file, 'utf8')
+  assert.match(text, /^---\nname: "Architecture decisions"\n/)
+  assert.match(text, /\nUse local Markdown files for workspace memory\.\n$/)
+
+  const about = store.createMemory(workspace.id, {
+    title: '中文检索样例',
+    content: '本项目使用本地记忆文件，按工作区隔离。',
+  })
+  assert.ok(about.id)
+  assert.equal(store.listMemories(workspace.id).length, 2)
+  assert.equal(store.listMemories(workspace.id).some(memory => memory.id === about.id), true)
+
+  const search = store.searchMemories(workspace.id, 'local Markdown')
+  assert.equal(search.total, 1)
+  assert.equal(search.matches[0].id, created.id)
+  assert.match(search.matches[0].snippet, /local Markdown files/)
+  assert.equal(store.searchMemories(workspace.id, '记忆文件').total, 1)
+  assert.equal(store.searchMemories(workspace.id, 'Markdown', { type: 'feedback' }).total, 0)
+  assert.equal(store.searchMemories(workspace.id, 'Markdown', { type: 'project' }).total, 1)
+  assert.throws(() => store.searchMemories(workspace.id, '   '), /query must not be empty/)
+
+  assert.throws(
+    () => store.createMemory(workspace.id, { title: 'Architecture decisions', content: 'duplicate' }),
+    (error) => error.code === 'DUPLICATE_TITLE' && error.memoryId === created.id,
+  )
+
+  clock = 2_000
+  const updated = store.updateMemory(workspace.id, created.id, {
+    title: 'Architecture decisions (revised)',
+    content: 'Use local Markdown files with a generated index.',
+    tags: ['architecture'],
+  }, { sessionId: 's-2' })
+  assert.equal(updated.createdAt, '1970-01-01T00:00:01.000Z')
+  assert.equal(updated.updatedAt, '1970-01-01T00:00:02.000Z')
+  assert.equal(updated.originSessionId, 's-1')
+  assert.equal(store.readMemory(workspace.id, created.id).content, 'Use local Markdown files with a generated index.')
+  assert.equal(store.readMemory(workspace.id, 'missing'), null)
+
+  const index = store.readIndex(workspace.id)
+  assert.match(index, /## Project/)
+  assert.match(index, new RegExp('\\[' + created.id + '\\] Architecture decisions \\(revised\\)'))
+  assert.equal(JSON.parse(fs.readFileSync(path.join(store.workspaceDir(workspace.id), 'index', 'entries.json'), 'utf8')).entries.length, 2)
+
+  assert.equal(store.deleteMemory(workspace.id, about.id), true)
+  assert.equal(store.deleteMemory(workspace.id, about.id), false)
+  assert.equal(store.listMemories(workspace.id).length, 1)
+  assert.doesNotMatch(store.readIndex(workspace.id), /中文检索样例/)
+})
+
+test('memory ids reject traversal and unsafe paths', () => {
+  assert.equal(normalizeMemoryId('demo.md'), 'demo')
+  assert.throws(() => normalizeMemoryId('../escape'), /path separator|safe path/)
+  assert.throws(() => normalizeMemoryId(''), /non-empty/)
+  assert.throws(() => normalizeMemoryId('a/b'), /path separator/)
+})
+
+test('session cursors round trip through state.json', (t) => {
+  let clock = 100
+  const { store } = makeStore(t, () => clock)
+  assert.equal(store.getSessionCursor('s-1'), 0)
+  clock = 200
+  store.setSessionCursor('s-1', 12)
+  assert.equal(store.getSessionCursor('s-1'), 12)
+  assert.equal(JSON.parse(fs.readFileSync(store.statePath, 'utf8')).sessions['s-1'].cursor, 12)
+  assert.throws(() => store.setSessionCursor('s-1', -1), /non-negative/)
+})
+
+test('the prompt context is a compact generated index and can be truncated', (t) => {
+  const { store } = makeStore(t)
+  const workspace = { id: 'ws-prompt', path: 'D:\\project', title: 'Prompt Project', sessionIds: [] }
+  store.ensureState()
+  store.ensureWorkspace(workspace)
+  const memory = store.createMemory(workspace.id, {
+    title: 'Release convention',
+    content: 'Always run the tests before tagging a release.',
+  })
+
+  const rendered = renderMemoryContext(store, workspace)
+  assert.match(rendered, /## Workspace memory \(dsh-memory\)/)
+  assert.match(rendered, /Prompt Project/)
+  assert.match(rendered, new RegExp('\\[' + memory.id + '\\] Release convention'))
+  assert.match(rendered, /memory_search/)
+  assert.match(rendered, /Never store passwords/i)
+
+  const short = renderMemoryContext(store, workspace, { maxChars: 300 })
+  assert.match(short, /index truncated/)
+  assert.ok(short.length < rendered.length + 500)
+})
+
+test('transcripts include direct user and assistant text but not synthetic context', () => {
+  const events = [
+    userEvent('Please remember the release convention.'),
+    { type: 'user/message', data: { role: 'user', source: { kind: 'system' }, content: [{ type: 'text', text: 'injected' }] } },
+    assistantEvent('I will remember it.'),
+    { type: 'tool/call', data: { arguments: { text: 'ignored' } } },
+    { type: 'assistant/message', data: { message: { content: [{ type: 'image' }] } } },
+  ]
+  const transcript = extractTranscript(events)
+  assert.match(transcript, /^USER:\nPlease remember/)
+  assert.match(transcript, /ASSISTANT:\nI will remember it\./)
+  assert.doesNotMatch(transcript, /injected|ignored/)
+  assert.equal(extractTranscript(undefined), '')
+
+  const long = 'a'.repeat(1_000)
+  const clamped = clampTranscript(long, 200)
+  assert.ok(clamped.length <= 200)
+  assert.match(clamped, /older transcript omitted/)
+  assert.equal(clampTranscript('short', 200), 'short')
+})
+
+test('the chat completions URL is derived from the configured base URL', () => {
+  assert.equal(buildChatCompletionsUrl('https://api.deepseek.com/'), 'https://api.deepseek.com/chat/completions')
+  assert.equal(buildChatCompletionsUrl('http://localhost:8080/v1/chat/completions'), 'http://localhost:8080/v1/chat/completions')
+  assert.throws(() => buildChatCompletionsUrl(''), /not configured/)
+  assert.throws(() => buildChatCompletionsUrl('ftp://example.com'), /must use http/)
+  assert.throws(() => buildChatCompletionsUrl('not a url'), /invalid/)
+})
+
+test('model answers are parsed defensively', () => {
+  const parsed = parseSummaryResponse('```json\n[{"title":"A","content":"body","type":"reference","tags":["x","x"]}]\n```')
+  assert.equal(parsed.length, 1)
+  assert.equal(parsed[0].type, 'reference')
+  assert.deepEqual(parsed[0].tags, ['x'])
+  assert.equal(parseSummaryResponse('{"memories":[{"title":"B","content":"text","type":"bogus"}]}')[0].type, 'project')
+  assert.deepEqual(parseSummaryResponse('[]'), [])
+  assert.throws(() => parseSummaryResponse('hello'), /JSON array/)
+  assert.throws(() => parseSummaryResponse(''), /empty/)
+  assert.equal(parseSummaryResponse(JSON.stringify(Array.from({ length: 20 }, (_, i) => ({ title: 't' + i, content: 'body' })))).length, 8)
+  assert.equal(parseSummaryResponse('[{"title":"","content":"x"},{"title":"valid","content":"ok"}]').length, 1)
+})
+
+test('summary messages include the index, existing memories and transcript', () => {
+  const messages = buildSummaryMessages('# index', 'USER:\nhello', [
+    { id: 'm-1', title: 'One', type: 'project', tags: [], description: 'first', content: 'full' },
+  ])
+  assert.equal(messages.length, 2)
+  assert.equal(messages[0].role, 'system')
+  assert.match(messages[1].content, /CURRENT MEMORY INDEX:\n# index/)
+  assert.match(messages[1].content, /### id: m-1/)
+  assert.match(messages[1].content, /NEW TRANSCRIPT:\nUSER:\nhello/)
+})
+
+test('summary items create, revise by id, and merge duplicate titles', (t) => {
+  let clock = 1_000
+  const { store } = makeStore(t, () => clock)
+  const workspace = { id: 'ws-apply', path: 'D:\\project', title: 'Project', sessionIds: [] }
+  store.ensureState()
+  store.ensureWorkspace(workspace)
+  const first = store.createMemory(workspace.id, { title: 'Existing note', content: 'old content' })
+
+  clock = 2_000
+  const result = applySummaryItems(store, workspace.id, [
+    { title: 'Fresh note', content: 'fresh content', description: 'fresh', type: 'reference', tags: ['new'] },
+    { title: 'Existing note', content: 'appended content', description: 'dup', type: 'project', tags: ['dup'] },
+    { id: first.id, title: 'Existing note', content: 'rewritten content', description: 'rewrite', type: 'project', tags: [] },
+  ], 's-summary')
+
+  assert.deepEqual({ created: result.created, updated: result.updated }, { created: 1, updated: 2 })
+  assert.deepEqual(result.errors, [])
+  assert.equal(store.listMemories(workspace.id).length, 2)
+  assert.equal(store.readMemory(workspace.id, first.id).content, 'rewritten content')
+  assert.equal(store.listMemories(workspace.id).filter(item => item.title === 'Existing note').length, 1)
+  const fresh = store.listMemories(workspace.id).find(item => item.title === 'Fresh note')
+  assert.equal(fresh.originSessionId, 's-summary')
+  assert.equal(fresh.description, 'fresh')
+})
+
+test('summarizeSession sends only new events and advances the cursor after saving', async (t) => {
+  let clock = 1_000
+  const { store } = makeStore(t, () => clock)
+  const workspace = { id: 'ws-summary', path: 'D:\\project', title: 'Project', sessionIds: ['s-summary'] }
+  store.ensureState()
+  store.ensureWorkspace(workspace)
+
+  const transcript = 'USER:\n' + 'Remember that releases require a green test run. '.repeat(5) +
+    '\n\nASSISTANT:\nNoted — I will follow the release convention.'
+  const events = [userEvent('Remember that releases require a green test run. '.repeat(5)), assistantEvent('Noted — I will follow the release convention.')]
+  assert.ok(transcript.length > 120)
+
+  let calls = 0
+  const fakeFetch = async (url, init) => {
+    calls += 1
+    assert.equal(url, 'https://example.invalid/chat/completions')
+    assert.equal(init.method, 'POST')
+    assert.equal(init.headers.Authorization, 'Bearer secret-key')
+    const body = JSON.parse(init.body)
+    assert.equal(body.model, 'test-model')
+    assert.match(body.messages[1].content, /green test run/)
+    return {
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: JSON.stringify([{ title: 'Release checks', content: 'Releases require a green test run.', type: 'project' }]) } }] }),
+    }
+  }
+
+  const session = {
+    id: 's-summary',
+    seq: 2,
+    readEvents: async (from, to) => {
+      assert.equal(from, 0)
+      assert.equal(to, 2)
+      return events
+    },
+  }
+  const result = await summarizeSession({
+    store, workspace, session, cursor: 0, apiKey: 'secret-key',
+    baseUrl: 'https://example.invalid', model: 'test-model', fetchImpl: fakeFetch,
+  })
+  assert.equal(result.status, 'saved')
+  assert.equal(result.cursor, 2)
+  assert.equal(calls, 1)
+  assert.equal(store.getSessionCursor('s-summary'), 2)
+  assert.equal(store.listMemories(workspace.id).length, 1)
+  assert.equal(store.listMemories(workspace.id)[0].originSessionId, 's-summary')
+})
+
+test('summarizeSession skips short or up-to-date sessions without network calls', async (t) => {
+  const { store } = makeStore(t)
+  const workspace = { id: 'ws-skip', path: 'D:\\project', title: 'Project', sessionIds: [] }
+  store.ensureState()
+  store.ensureWorkspace(workspace)
+  let calls = 0
+  const fetchImpl = async () => { calls += 1; throw new Error('must not be called') }
+
+  const short = await summarizeSession({
+    store, workspace, apiKey: 'k', baseUrl: 'https://example.invalid', model: 'm', fetchImpl,
+    cursor: 0, session: { id: 's-api', seq: 1, readEvents: async () => [userEvent('hi')] },
+  })
+  assert.equal(short.status, 'too-short')
+  assert.equal(store.getSessionCursor('s-api'), 0)
+
+  const upToDate = await summarizeSession({
+    store, workspace, apiKey: 'k', baseUrl: 'https://example.invalid', model: 'm', fetchImpl,
+    cursor: 3, session: { id: 's-api', seq: 3, readEvents: async () => { throw new Error('must not read') } },
+  })
+  assert.equal(upToDate.status, 'up-to-date')
+  assert.equal(calls, 0)
+})
+
+test('a failed model request does not advance the summary cursor', async (t) => {
+  const { store } = makeStore(t)
+  const workspace = { id: 'ws-fail', path: 'D:\\project', title: 'Project', sessionIds: [] }
+  store.ensureState()
+  store.ensureWorkspace(workspace)
+  const session = {
+    id: 's-fail', seq: 2,
+    readEvents: async () => [userEvent('x'.repeat(200)), assistantEvent('y'.repeat(50))],
+  }
+  const fetchImpl = async () => ({ ok: false, status: 500, text: async () => 'upstream failed' })
+  await assert.rejects(() => summarizeSession({
+    store, workspace, session, cursor: 0, apiKey: 'k', baseUrl: 'https://example.invalid', model: 'm', fetchImpl,
+  }), /HTTP 500/)
+  assert.equal(store.getSessionCursor('s-fail'), 0)
+})
+
+test('the manifest is a DSH bundle with a client half and the expected locale/icon exports', () => {
+  const packageJson = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.equal(packageJson.name, 'dsh-memory')
+  assert.equal(packageJson.type, 'module')
+  assert.equal(packageJson.dsh.bundle.patch, './cordis.patch.yml')
+  assert.equal(packageJson.dsh.client.platform, 'web')
+  assert.equal(packageJson.exports['./client'], './client.js')
+  assert.match(packageJson.engines.dsh, /0\.3\.0-rc\.5/)
+  const patch = fs.readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
+  assert.match(patch, /id: dsh-memory/)
+  assert.match(patch, /name: dsh-memory/)
+})

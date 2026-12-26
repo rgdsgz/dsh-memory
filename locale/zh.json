@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "DSH 记忆",
+    "description": "同一 DSH Desktop 工作区内的会话共享的本地持久记忆。",
+    "detail": "docs/DETAIL.md"
+  }
+}

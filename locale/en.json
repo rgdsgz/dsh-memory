@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "DSH Memory",
+    "description": "Local workspace memory shared by sessions in the same DSH Desktop workspace.",
+    "detail": "docs/DETAIL.md"
+  }
+}
