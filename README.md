@@ -4,7 +4,7 @@ DSH Desktop 专用的本地工作区记忆插件：同一个 DSH 工作区里的
 
 仓库：<https://github.com/rgdsgz/dsh-memory> · npm：`@rgdsgz/dsh-memory` · License：Apache-2.0
 
-> 当前版本 `0.1.4`。本机实测环境：DSH Desktop `0.3.0-rc.5`（`desktop` profile）。
+> 当前版本 `0.1.4`。DSH Desktop `0.3.0-rc.5`（`desktop` profile）。
 
 ## 目录
 
