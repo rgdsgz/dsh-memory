@@ -4,6 +4,7 @@ import { resolveEligibleWorkspace } from './lib/context.js'
 import { PROMPT_CONTEXT_NAME, PROMPT_CONTEXT_ORDER, renderMemoryContext } from './lib/prompt.js'
 import { DEFAULT_MAX_ACTIVE_MEMORIES, MemoryStore, defaultDataDir } from './lib/store.js'
 import { summarizeSession } from './lib/summarizer.js'
+import { currentModelSelection } from './lib/session-semantic.js'
 import { createMemoryTools } from './lib/tools.js'
 import { registerMemoryRoutes } from './lib/web.js'
 
@@ -24,9 +25,17 @@ export const Config = z.object({
     .default(DEFAULT_MAX_ACTIVE_MEMORIES)
     .description('Maximum number of active (unarchived) memories per workspace. When the tier is full, the least-recently-updated unpinned memory is moved to the archive; pinned memories are never archived automatically.')
     .volatile(),
+  semanticSearchEnabled: z.boolean()
+    .default(false)
+    .description('Explicitly enable semantic memory search. Off by default; when off, search uses local keyword matching only and never calls a model or embeddings API.')
+    .volatile(),
+  semanticSearchMode: z.union(['session-model', 'custom-api'])
+    .default('session-model')
+    .description('Semantic-search source when enabled. "session-model" uses the model selected in each session through DSH (re-read on every search, so model switches apply immediately). "custom-api" uses the configured OpenAI-compatible embeddings endpoint.')
+    .volatile(),
   embeddingProvider: z.union(['none', 'openai-compatible'])
     .default('none')
-    .description('Optional semantic-search embedding provider. "none" disables semantic search; keyword search keeps working.')
+    .description('Embedding provider used only when semanticSearchEnabled is true and semanticSearchMode is "custom-api". "openai-compatible" calls {embeddingBaseUrl}/embeddings.')
     .volatile(),
   embeddingBaseUrl: z.string()
     .default('')
@@ -46,7 +55,7 @@ export const Config = z.object({
     .max(120000)
     .step(1000)
     .default(20000)
-    .description('Embedding request timeout in milliseconds.')
+    .description('Semantic-search request timeout in milliseconds (session-model rerank or custom embeddings API).')
     .volatile(),
 })
 
@@ -64,16 +73,6 @@ function warn(...args) {
   }
 }
 
-function currentModelSelection(agent) {
-  try {
-    const selection = agent?.model?.current?.()
-    if (!selection?.provider || !selection?.model) return null
-    return { provider: selection.provider, model: selection.model }
-  } catch {
-    return null
-  }
-}
-
 /**
  * Snapshot the current values of the plugin configuration. Volatile schema
  * fields expose `.get()`; plain objects (tests and older profiles) are read
@@ -87,6 +86,8 @@ export function readMemoryConfig(config = {}) {
     maxActiveMemories: Number.isFinite(maxActive) && maxActive >= 1
       ? Math.trunc(maxActive)
       : DEFAULT_MAX_ACTIVE_MEMORIES,
+    semanticSearchEnabled: readConfig(config, 'semanticSearchEnabled') === true,
+    semanticSearchMode: readConfig(config, 'semanticSearchMode') === 'custom-api' ? 'custom-api' : 'session-model',
     embeddingProvider: readConfig(config, 'embeddingProvider') ?? 'none',
     embeddingBaseUrl: readConfig(config, 'embeddingBaseUrl') ?? '',
     embeddingModel: readConfig(config, 'embeddingModel') ?? '',
@@ -105,7 +106,12 @@ export function apply(ctx, config = {}) {
   store.ensureState()
 
   ctx.effect(() => {
-    const disposers = createMemoryTools({ store, workspaceRegistry, getConfig }).map(tool => ctx.tools.register(tool))
+    const disposers = createMemoryTools({
+      store,
+      workspaceRegistry,
+      getConfig,
+      llm: ctx.llm,
+    }).map(tool => ctx.tools.register(tool))
     return () => {
       for (const dispose of disposers) {
         try {

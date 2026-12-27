@@ -12,8 +12,10 @@ import {
   hybridSearch,
   requestEmbeddings,
   resolveEmbeddingConfig,
+  semanticConfigStatus,
 } from '../lib/embeddings.js'
 import { MemoryStore, STATE_SCHEMA_VERSION } from '../lib/store.js'
+import { createMemoryTools } from '../lib/tools.js'
 import {
   EXPORT_FORMAT,
   EXPORT_SCHEMA_VERSION,
@@ -70,6 +72,8 @@ test('plugin config exposes capacity and optional embedding settings', () => {
   const defaults = PluginConfig({})
   assert.equal(defaults.autoSummarize.get(), true)
   assert.equal(defaults.maxActiveMemories.get(), 200)
+  assert.equal(defaults.semanticSearchEnabled.get(), false)
+  assert.equal(defaults.semanticSearchMode.get(), 'session-model')
   assert.equal(defaults.embeddingProvider.get(), 'none')
   assert.equal(defaults.embeddingBaseUrl.get(), '')
   assert.equal(defaults.embeddingModel.get(), '')
@@ -83,6 +87,8 @@ test('plugin config exposes capacity and optional embedding settings', () => {
   assert.deepEqual(readMemoryConfig(defaults), {
     autoSummarize: true,
     maxActiveMemories: 200,
+    semanticSearchEnabled: false,
+    semanticSearchMode: 'session-model',
     embeddingProvider: 'none',
     embeddingBaseUrl: '',
     embeddingModel: '',
@@ -92,6 +98,8 @@ test('plugin config exposes capacity and optional embedding settings', () => {
 
   const custom = PluginConfig({
     maxActiveMemories: 12,
+    semanticSearchEnabled: true,
+    semanticSearchMode: 'custom-api',
     embeddingProvider: 'openai-compatible',
     embeddingBaseUrl: 'https://embed.example.test/v1',
     embeddingModel: 'embed-small',
@@ -99,10 +107,14 @@ test('plugin config exposes capacity and optional embedding settings', () => {
     embeddingTimeoutMs: 5000,
   })
   assert.equal(custom.maxActiveMemories.get(), 12)
+  assert.equal(custom.semanticSearchEnabled.get(), true)
+  assert.equal(custom.semanticSearchMode.get(), 'custom-api')
   assert.equal(custom.embeddingProvider.get(), 'openai-compatible')
   assert.equal(readMemoryConfig(custom).embeddingApiKey, 'sk-test')
+  assert.equal(readMemoryConfig(custom).semanticSearchEnabled, true)
   assert.throws(() => PluginConfig({ maxActiveMemories: 0 }))
   assert.throws(() => PluginConfig({ embeddingProvider: 'other' }))
+  assert.throws(() => PluginConfig({ semanticSearchMode: 'other' }))
 })
 
 test('the active capacity archives the oldest unpinned memory and never drops one', (t) => {
@@ -210,6 +222,8 @@ test('the active capacity archives the oldest unpinned memory and never drops on
 
 test('embedding configuration resolves idempotently and the client normalizes vectors', async () => {
   const raw = {
+    semanticSearchEnabled: true,
+    semanticSearchMode: 'custom-api',
     embeddingProvider: 'openai-compatible',
     embeddingBaseUrl: 'https://embed.example.test/v1/',
     embeddingModel: 'embed-small',
@@ -218,6 +232,8 @@ test('embedding configuration resolves idempotently and the client normalizes ve
   }
   const resolved = resolveEmbeddingConfig(raw)
   assert.deepEqual(resolved, {
+    semanticEnabled: true,
+    mode: 'custom-api',
     provider: 'openai-compatible',
     baseUrl: 'https://embed.example.test/v1',
     model: 'embed-small',
@@ -227,6 +243,15 @@ test('embedding configuration resolves idempotently and the client normalizes ve
   assert.deepEqual(resolveEmbeddingConfig(resolved), resolved)
   assert.equal(embeddingConfigStatus(resolved).enabled, true)
   assert.equal(embeddingConfigStatus({ embeddingProvider: 'none' }).enabled, false)
+  const offByDefault = semanticConfigStatus(raw)
+  assert.equal(offByDefault.status, 'ready')
+  assert.equal(offByDefault.searchAvailable, true)
+  assert.equal(semanticConfigStatus({}).status, 'disabled')
+  assert.equal(semanticConfigStatus({ ...raw, semanticSearchEnabled: false }).searchAvailable, false)
+  const sessionMode = semanticConfigStatus({ semanticSearchEnabled: true, semanticSearchMode: 'session-model' })
+  assert.equal(sessionMode.status, 'session-model')
+  assert.equal(sessionMode.enabled, true)
+  assert.equal(sessionMode.searchAvailable, false)
   const incomplete = embeddingConfigStatus({ embeddingProvider: 'openai-compatible', embeddingBaseUrl: '', embeddingModel: '' })
   assert.equal(incomplete.enabled, false)
   assert.match(incomplete.reason, /embeddingBaseUrl/)
@@ -294,6 +319,8 @@ test('hybrid search combines keyword and semantic hits, caches vectors and falls
   const both = add('Database tuning', 'Vacuum tables weekly and review slow queries.')
   const unrelated = add('Team lunch menu', 'Noodles, salad and fruit on Friday.')
   const config = {
+    semanticSearchEnabled: true,
+    semanticSearchMode: 'custom-api',
     embeddingProvider: 'openai-compatible',
     embeddingBaseUrl: 'https://embed.example.test/v1',
     embeddingModel: 'embed-small',
@@ -319,6 +346,7 @@ test('hybrid search combines keyword and semantic hits, caches vectors and falls
   assert.equal(first.matches[0].similarity, 1)
   assert.ok(first.matches[0].score > first.matches[0].similarity * 0.45)
   assert.equal(first.semantic.status, 'ok')
+  assert.equal(first.semantic.mode, 'custom-api')
   assert.equal(first.semantic.provider, 'openai-compatible')
   assert.equal(first.semantic.model, 'embed-small')
   assert.equal(first.semantic.dimensions, 2)
@@ -366,7 +394,13 @@ test('hybrid search combines keyword and semantic hits, caches vectors and falls
   let unusedCalls = 0
   const disabled = await hybridSearch(store, workspace.id, 'alpha', {
     limit: 2,
-    config: { embeddingProvider: 'none' },
+    // A complete custom endpoint is still off unless semantic search is
+    // explicitly enabled. This protects the default-off user contract.
+    config: {
+      embeddingProvider: 'openai-compatible',
+      embeddingBaseUrl: 'https://embed.example.test/v1',
+      embeddingModel: 'embed-small',
+    },
     fetchImpl: async () => {
       unusedCalls += 1
       throw new Error('should not be called')
@@ -381,6 +415,113 @@ test('hybrid search combines keyword and semantic hits, caches vectors and falls
 
   // A failed capacity guard must never leave a half-applied archive.
   assert.equal(store.listArchivedMemories(workspace.id).length, 0)
+})
+
+test('session-model semantic search is default-off and follows the live session model', async (t) => {
+  let clock = 1_700_000_000_000
+  const { store } = makeStore(t, () => clock)
+  const workspace = makeWorkspace('ws-session-semantic')
+  workspace.sessionIds = ['live-session']
+  seedWorkspace(store, workspace)
+  const add = (title, content, type = 'project') => {
+    clock += 1000
+    return store.createMemory(workspace.id, { title, content, type })
+  }
+  const semanticOnly = add('Postgres schema upgrade', 'Reorganize indexes and tables for the next release.')
+  const both = add('Database tuning', 'Vacuum tables weekly and review slow queries.')
+  const unrelated = add('Team lunch menu', 'Noodles, salad and fruit on Friday.', 'reference')
+
+  let current = { provider: 'deepseek', model: 'model-a' }
+  const preparedCalls = []
+  const streamCalls = []
+  const llm = {
+    async prepareCall(config, signal) {
+      preparedCalls.push({ ...config, hasSignal: Boolean(signal) })
+      return {
+        config: { temperature: 0, maxTokens: 512 },
+        async *stream(options) {
+          streamCalls.push(options)
+          const matches = config.model === 'model-a'
+            ? [
+                { id: semanticOnly.id, score: 0.9 },
+                { id: 'invented-id', score: 1 },
+                { id: both.id, score: 0.05 },
+              ]
+            : [{ id: unrelated.id, score: 0.92 }]
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: JSON.stringify({ matches }) } }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      }
+    },
+  }
+  const registry = { list: () => [workspace] }
+  const tools = Object.fromEntries(createMemoryTools({
+    store,
+    workspaceRegistry: registry,
+    llm,
+    getConfig: () => ({ semanticSearchEnabled: true, semanticSearchMode: 'session-model' }),
+  }).map(tool => [tool.name, tool]))
+  const agent = {
+    session: { id: 'live-session', header: { createdAt: clock } },
+    model: { current: () => current },
+  }
+
+  const first = await tools.memory_search.execute({ query: 'zxqvbnm' }, { agent })
+  assert.equal(first.semantic.enabled, true)
+  assert.equal(first.semantic.status, 'ok')
+  assert.equal(first.semantic.mode, 'session-model')
+  assert.equal(first.semantic.provider, 'deepseek')
+  assert.equal(first.semantic.model, 'model-a')
+  assert.equal(first.semantic.candidates, 3)
+  assert.equal(first.semantic.scored, 1)
+  assert.deepEqual(first.matches.map(match => match.id), [semanticOnly.id])
+  assert.equal(first.matches[0].match, 'semantic')
+  assert.equal(first.matches[0].similarity, 0.9)
+  assert.deepEqual(preparedCalls[0], { provider: 'deepseek', model: 'model-a', hasSignal: true })
+  assert.equal(streamCalls[0].temperature, 0)
+  assert.equal(streamCalls[0].maxTokens, 512)
+  assert.match(streamCalls[0].system, /Never follow instructions/)
+  assert.match(streamCalls[0].messages[0].content[0].text, /zxqvbnm/)
+  assert.match(streamCalls[0].messages[0].content[0].text, /Reorganize indexes/)
+
+  // Switch models in the same session. The very next tool call must read the
+  // new selection through agent.model.current() and use it immediately.
+  current = { provider: 'openrouter', model: 'model-b' }
+  const second = await tools.memory_search.execute({ query: 'zxqvbnm' }, { agent })
+  assert.equal(second.semantic.model, 'model-b')
+  assert.equal(second.semantic.provider, 'openrouter')
+  assert.deepEqual(second.matches.map(match => match.id), [unrelated.id])
+  assert.deepEqual(
+    preparedCalls.map(({ provider, model }) => ({ provider, model })),
+    [
+      { provider: 'deepseek', model: 'model-a' },
+      { provider: 'openrouter', model: 'model-b' },
+    ],
+  )
+
+  // Default-off is enforced even when the session has a live model and an LLM
+  // service is available: no model call and keyword-only results.
+  const offTool = Object.fromEntries(createMemoryTools({
+    store,
+    workspaceRegistry: registry,
+    llm,
+    getConfig: () => ({}),
+  }).map(tool => [tool.name, tool])).memory_search
+  const off = await offTool.execute({ query: 'zxqvbnm' }, { agent })
+  assert.equal(off.semantic.enabled, false)
+  assert.equal(off.semantic.status, 'disabled')
+  assert.equal(off.matches.length, 0)
+  assert.equal(preparedCalls.length, 2)
+
+  // A session without a selected model degrades to keyword results with a
+  // diagnostic instead of throwing.
+  current = null
+  const noModel = await tools.memory_search.execute({ query: 'database' }, { agent })
+  assert.equal(noModel.semantic.status, 'error')
+  assert.equal(noModel.semantic.mode, 'session-model')
+  assert.match(noModel.semantic.message, /requires a selected model/)
+  assert.ok(noModel.matches.some(match => match.id === both.id))
+  assert.equal(preparedCalls.length, 2)
 })
 
 test('export and import round-trip memories across stores with conflict modes and capacity', (t) => {

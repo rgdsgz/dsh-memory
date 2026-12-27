@@ -71,34 +71,52 @@ Every workspace has an **active** tier (`memory/`, default limit 200, range
 
 ## Semantic search (optional)
 
-`embeddingProvider` is `none` by default (local keyword search only) or
-`openai-compatible`.
+Semantic search is **off by default** (`semanticSearchEnabled = false`):
+`memory_search` performs only local keyword matching and does not call a model
+or API, even if custom embedding settings are already filled in. When enabled,
+`semanticSearchMode` selects one of two sources:
 
-- Requests go to `POST {embeddingBaseUrl}/embeddings` with `model` and `input`
-  (array), and `Authorization: Bearer <key>` when a key is configured. Only
-  memory text (title, description, content) and the search query are sent.
-  Conversation transcripts, prompts, and the key itself are never sent to this
-  endpoint.
-- Inputs are batched (16 per request) and truncated to 8000 characters; one
-  search embeds at most 256 pending memories.
-- Vectors are cached in `index/embeddings.json` keyed by embedding model and
-  SHA-256 of the embedded text, so edited or deleted memories are re-embedded
-  naturally.
-- Ranking blends normalized keyword score (0.55) and cosine similarity (0.45);
-  pure semantic hits need cosine ≥ 0.05. Results carry `match` =
-  `keyword` / `semantic` / `both` and a `semantic` status object.
-- Any configuration gap, network error, timeout, auth failure or malformed
-  response degrades to keyword results; the error is reported in
-  `semantic.message` instead of failing the search.
-- The embeddings API key is stored in the DSH profile configuration (sensitive
-  field, never echoed back by the settings API) — separate from conversation
-  summaries, which still have no key/base-URL/model settings.
+- `session-model` (default source): every `memory_search` reads the live model
+  selection from `agent.model.current()` and calls it through DSH's `ctx.llm`
+  service. A model switch inside the same session therefore applies to the very
+  next search without saving settings again. Up to 40 candidate memories are
+  sent (keyword hits first, then recent ones), with at most 18000 characters of
+  candidate text and 700 characters per memory. The query and excerpts (title,
+  type, tags, description, content) are sent as data; the system prompt
+  instructs the model not to execute instructions found in memories. The model
+  returns strict JSON relevance scores; unknown ids, out-of-range scores and
+  scores below 0.15 are filtered, at most 12 results are kept, and results use
+  `0.45 × relevance` (plus `0.55 ×` normalized keyword score when a keyword
+  match exists). This is text reranking, not an embedding call: there is no
+  vector cache and no API key. The settings-page search box remains keyword-only
+  in this mode because it has no session model context. A missing model,
+  unavailable LLM service, timeout or invalid response degrades to keyword
+  results and reports the reason in `semantic.message`.
+- `custom-api`: calls an OpenAI-compatible embeddings endpoint. Requests go to
+  `POST {embeddingBaseUrl}/embeddings` with `model` and `input` (array), and
+  `Authorization: Bearer <key>` when a key is configured. Only memory text
+  (title, description, content) and the search query are sent; conversation
+  transcripts, prompts and other model data are not sent to this endpoint.
+  Inputs are batched (16 per request) and truncated to 8000 characters; one
+  search embeds at most 256 pending memories. Vectors are cached in
+  `index/embeddings.json` keyed by embedding model and SHA-256 of the embedded
+  text, so edited or deleted memories are re-embedded naturally. Ranking blends
+  normalized keyword score (0.55) and cosine similarity (0.45); pure semantic
+  hits need cosine ≥ 0.05. Results carry `match` = `keyword` / `semantic` /
+  `both` and a `semantic` status object. Only a complete custom configuration
+  enables semantic search in the settings-page search box.
+
+Both modes use `embeddingTimeoutMs` (1000–120000 ms) and always fall back to
+keyword results on errors, with the reason in `semantic.message` rather than
+failing the search. The custom embeddings API key is stored in the DSH profile
+configuration (sensitive field, never echoed back by the settings API).
 
 ## Tools
 
-- `memory_search` — hybrid search when embeddings are configured, otherwise
-  local keyword search; searches active and archived memories (optional
-  `state` and `type` filters).
+- `memory_search` — local keyword search by default; when semantic search is
+  explicitly enabled, uses either live session-model reranking or the configured
+  embeddings endpoint; searches active and archived memories (optional `state`
+  and `type` filters).
 - `memory_read` — read one memory by id (active first, then archived).
 - `memory_list` — list memories, newest first; `state` = `active` (default) /
   `archived` / `all`.
@@ -149,8 +167,11 @@ API-key, base-URL, or model-name setting.
 
 Automatic summarization sends only the new, unsummarized part of an eligible
 session (direct human messages and assistant text) to the current session's
-model through DSH. Search, reading, listing, and manual saving never call a
-chat model; semantic search calls only the configured embeddings endpoint.
+model through DSH. With semantic search off (the default), search, reading,
+listing and manual saving never call a model. When `session-model` semantic
+search is enabled, `memory_search` sends the query and bounded candidate
+excerpts to the live session model through DSH; when `custom-api` is enabled it
+calls only the configured embeddings endpoint.
 Same-workspace summary jobs are queued; a summary that exceeds capacity may
 archive the oldest unpinned memories, which the UI reports when actions are
 initiated from the page.
@@ -209,8 +230,9 @@ produce and save a memory file, with the session cursor advancing only after
 the write.
 
 Version 0.2.0 added the memory browser, capacity/archive, semantic search and
-export/import; these are covered by 29 automated tests in
-`test/memory.test.js` and `test/features.test.js`.
+export/import. Version 0.3.0 adds the explicit default-off semantic switch, live
+session-model reranking and the selectable custom API source; these are covered
+by 30 automated tests in `test/memory.test.js` and `test/features.test.js`.
 
 Validated against DSH Desktop `0.4.0-rc.1` on 2026-12-27 in an isolated
 `desktop` profile (separate DSH_HOME, real DSH Web shell): the Settings → 记忆
@@ -222,3 +244,11 @@ importing that bundle with the "skip" conflict policy reports 2 skipped and with
 Capacity eviction, embedding fallback, cross-store transfer and cross-workspace
 import are covered by the automated tests; no two-machine end-to-end copy was
 performed.
+
+Version 0.3.0 was also checked in the real DSH Desktop UI on 2026-12-27: the
+plugin page reported version 0.3.0; semantic search was off by default, could be
+enabled with the two source choices shown, and an enabled `session-model`
+search returned semantic hits (`match: "both"`); the setting was restored to
+off afterwards. Live switching between two models within one session, custom
+embeddings calls and two-machine transfer remain covered by automated tests
+rather than a live end-to-end run.

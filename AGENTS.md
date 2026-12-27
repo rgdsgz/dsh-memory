@@ -21,8 +21,15 @@ MCP or other agent integrations, importers, or compatibility layers.
 - Automatic summaries use the current session's DSH model:
   `agent.model.current()` supplies the provider/model and `ctx.llm.prepareCall`
   + `prepared.stream` make the call through DSH. There is no API-key or
-  custom-endpoint configuration option. If the session has no model
-  selection, skip. Search/read/list/manual save never call a model.
+  custom-endpoint configuration option for summaries. If the session has no
+  model selection, skip the summary.
+- Semantic search is disabled by default. When explicitly enabled in
+  `session-model` mode, `memory_search` reads the live model selection on
+  every call through `agent.model.current()` and asks that model through
+  `ctx.llm` to rank a bounded candidate set; missing model or request failures
+  fall back to keyword results. In `custom-api` mode, only the configured
+  OpenAI-compatible embeddings endpoint is called. Search/read/list/manual save
+  never call a model while semantic search is off.
 - Summaries only send new eligible session text (direct user messages and
   assistant text) to the session model through DSH. The cursor advances only
   after every memory write succeeds. Failed runs leave it unchanged.
@@ -40,7 +47,7 @@ MCP or other agent integrations, importers, or compatibility layers.
 - Runtime: DSH Desktop `0.4.0-rc.1` (`desktop` profile). DSH docs are at
   `F:\\DSH\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh\\docs\\`
   (readable with the `read` tool even though PowerShell cannot enter an asar).
-- No build step: ESM JavaScript. Run `npm test` (29 tests at v0.2.0) and
+- No build step: ESM JavaScript. Run `npm test` (30 tests at v0.3.0) and
   `node --check` for sync. Avoid new runtime dependencies; only
   `@deepseek-ai/schemastery` is used.
 - Source changes are not shipped until the bundle is reloaded in DSH

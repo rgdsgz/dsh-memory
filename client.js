@@ -90,20 +90,26 @@ window.__ModuleLoader__.load({
         nav: 'Memory',
         title: 'Workspace memory',
         subtitle: 'A local, persistent memory shared by sessions in the same DSH workspace. It never reads other agents\' memory files.',
-        localNote: 'Memory is stored on this computer under DSH_HOME/storages/dsh-memory. It stays on disk and is never uploaded by the plugin.',
+        localNote: 'Memory is stored on this computer under DSH_HOME/storages/dsh-memory. It is only sent to a model or API when you explicitly enable semantic search.',
         boundaryNote: 'Only sessions created after this plugin was first installed can use memory. Sessions created earlier are intentionally ignored.',
         modelHeading: 'Memory model',
-        modelNote: 'Automatic summaries use the current session’s model through DSH’s own LLM service. No API key needs to be configured here; search and manual saves do not call a model.',
+        modelNote: 'Automatic summaries use the current session’s model through DSH’s own LLM service. No API key needs to be configured here; manual saves do not call a model. Semantic search is off by default and configured below.',
         autoLabel: 'Automatically summarize new conversation',
         autoHint: 'Runs after each turn using the current session model. Changes apply to the next turn.',
         capacityHeading: 'Active capacity',
         capacityHint: 'When a workspace has more active memories than this limit, the least-recently-updated unpinned memories are moved to the archive automatically. Pinned memories are never archived automatically. Archived memories stay searchable and can be restored.',
         capacityLabel: 'Active memory limit per workspace (1–5000)',
-        embeddingHeading: 'Semantic search (optional)',
-        embeddingNote: 'Keyword search works without any configuration. To make search semantic, connect an OpenAI-compatible embeddings endpoint. Only memory text and search queries are sent there for vectors; prompts and automatic summaries still use the current session model through DSH.',
-        embProviderLabel: 'Embedding provider',
-        embProviderNone: 'Disabled (keyword search only)',
-        embProviderOpenAI: 'OpenAI-compatible',
+        embeddingHeading: 'Semantic search',
+        embeddingNote: 'Off by default: when disabled, search only uses local keyword matching. When enabled, choose either the model currently selected in each session (through DSH, synced live) or a custom OpenAI-compatible embeddings API. With semantic search on, the query and candidate memory excerpts are sent to the selected model or API; with it off, nothing is sent.',
+        semanticEnabledLabel: 'Enable semantic search',
+        semanticEnabledHint: 'Default off. Save settings to apply changes; keyword search always remains available.',
+        semanticModeLabel: 'Semantic search source',
+        semanticModeSession: 'Current session model (synced live)',
+        semanticModeCustom: 'Custom API model and endpoint',
+        semanticSessionHint: 'Every memory search uses the model currently selected in that session through DSH. If you switch models mid-session, the next search immediately uses the new model without saving settings again. The query and candidate memory excerpts are sent to that model.',
+        semanticCustomHint: 'Calls an OpenAI-compatible embeddings endpoint. Only the query and memory excerpts are sent there; the API key is stored in the DSH profile and never shown again.',
+        wsSessionModelEnabled: 'Semantic search is on for conversations: memory_search uses the current session model (synced live). Search on this settings page still uses keywords.',
+        wsEmbeddingIncomplete: 'Semantic search is on, but the custom API is not ready: {reason}',
         embBaseUrlLabel: 'Base URL',
         embBaseUrlHint: 'For example https://api.openai.com/v1. Requests are sent to {baseUrl}/embeddings.',
         embModelLabel: 'Embedding model',
@@ -122,8 +128,9 @@ window.__ModuleLoader__.load({
         unavailable: 'These settings are unavailable in the current profile.',
         readOnly: 'These settings are read-only in this window.',
         errMaxActive: 'The active memory limit must be a whole number between 1 and 5000.',
-        errTimeout: 'The embedding timeout must be between 1000 and 120000 ms.',
-        errBaseUrl: 'The embedding base URL must start with http:// or https://.',
+        errTimeout: 'The semantic-search timeout must be between 1000 and 120000 ms.',
+        errBaseUrl: 'The custom embedding API address must start with http:// or https://.',
+        errModel: 'Enter an embedding model for the custom API.',
 
         memoryHeading: 'Browse workspace memories',
         memoryNote: 'Pick a workspace to browse, search, edit, archive, export and import its memories. Only workspaces known to this DSH profile and workspaces that already have memory stored locally are listed.',
@@ -134,7 +141,7 @@ window.__ModuleLoader__.load({
         selectWorkspace: 'Select a workspace',
         wsCounts: '{active} active / {max} · {archived} archived · {pinned} pinned',
         detachedBadge: 'Not open in this profile',
-        wsEmbeddingReady: 'Semantic search ready: {model}',
+        wsEmbeddingReady: 'Semantic search ready (custom API): {model}',
         wsEmbeddingDisabled: 'Semantic search is off; keyword search is used.',
         stateLabel: 'State',
         stateAll: 'All',
@@ -148,7 +155,7 @@ window.__ModuleLoader__.load({
         searchPlaceholder: 'Search this workspace…',
         searchButton: 'Search',
         clearSearch: 'Clear',
-        semanticToggle: 'Use semantic search when available',
+        semanticToggle: 'Use semantic search (custom API)',
         listHeading: 'Memories ({total})',
         listLoading: 'Loading memories…',
         listEmpty: 'No memories in this workspace yet.',
@@ -215,20 +222,26 @@ window.__ModuleLoader__.load({
         nav: '记忆',
         title: '工作区记忆',
         subtitle: '同一 DSH 工作区内的会话共享的本地持久记忆。不会读取其他 agent 的记忆文件。',
-        localNote: '记忆保存在这台电脑的 DSH_HOME/storages/dsh-memory 下，只留在本地磁盘，本插件不会上传。',
+        localNote: '记忆保存在这台电脑的 DSH_HOME/storages/dsh-memory 下。只有你明确开启语义检索后，相关记忆文本和搜索词才会发送给所选模型或接口。',
         boundaryNote: '只有首次安装本插件之后创建的会话才能使用记忆；更早创建的会话会被明确忽略。',
         modelHeading: '记忆模型',
-        modelNote: '自动摘要通过 DSH 的模型服务使用当前会话的模型，这里不需要填写 API Key。搜索和手动保存不调用模型。',
+        modelNote: '自动摘要通过 DSH 的模型服务使用当前会话的模型，这里不需要填写 API Key；手动保存不调用模型。语义检索默认关闭，可在下方按需开启。',
         autoLabel: '自动总结新对话',
         autoHint: '每轮对话结束后用当前会话的模型自动总结，修改在下一轮生效。',
         capacityHeading: '活跃记忆容量',
         capacityHint: '当工作区的活跃记忆超过此上限时，最久未更新且未固定的记忆会自动移入归档区；固定记忆永远不会被自动归档。归档的记忆仍可搜索，并可随时恢复。',
         capacityLabel: '每个工作区的活跃记忆上限（1–5000）',
-        embeddingHeading: '语义检索（可选）',
-        embeddingNote: '关键词检索无需任何配置即可使用。如需语义检索，可接入兼容 OpenAI 的 Embeddings 服务。只会把记忆内容和搜索词发送给该服务用于生成向量；对话摘要仍通过 DSH 使用当前会话模型。',
-        embProviderLabel: 'Embedding 提供方',
-        embProviderNone: '关闭（仅关键词检索）',
-        embProviderOpenAI: 'OpenAI 兼容接口',
+        embeddingHeading: '语义检索',
+        embeddingNote: '默认关闭；关闭时只使用本地关键词检索。开启后可选择“当前会话模型”（通过 DSH 调用并实时同步模型切换）或“自定义 API 模型与接口”（OpenAI 兼容的 Embeddings 服务）。开启后，搜索词和候选记忆片段会发送给所选模型或接口；关闭后不会发送。',
+        semanticEnabledLabel: '启用语义检索',
+        semanticEnabledHint: '默认关闭。修改后需保存设置生效；关键词检索始终可用。',
+        semanticModeLabel: '语义检索来源',
+        semanticModeSession: '当前会话模型（实时同步）',
+        semanticModeCustom: '自定义 API 模型与接口',
+        semanticSessionHint: '每次记忆检索都会通过 DSH 读取该会话当前选中的模型；会话中途更换模型后，下一次搜索立即使用新模型，无需重新保存设置。搜索词和候选记忆片段会发送给该模型。',
+        semanticCustomHint: '调用 OpenAI 兼容的 Embeddings 接口，只会把搜索词和记忆片段发送到该接口；API Key 保存在 DSH 配置中且不会回显。',
+        wsSessionModelEnabled: '语义检索已对对话开启：memory_search 使用当前会话模型（实时同步）。本设置页的浏览搜索仍使用关键词。',
+        wsEmbeddingIncomplete: '语义检索已开启，但自定义 API 尚未配置完整：{reason}',
         embBaseUrlLabel: '接口地址（Base URL）',
         embBaseUrlHint: '例如 https://api.openai.com/v1，请求会发往 {baseUrl}/embeddings。',
         embModelLabel: 'Embedding 模型',
@@ -247,8 +260,9 @@ window.__ModuleLoader__.load({
         unavailable: '当前配置中无法使用这些设置。',
         readOnly: '当前窗口中的设置为只读。',
         errMaxActive: '活跃记忆上限必须是 1 到 5000 之间的整数。',
-        errTimeout: 'Embedding 超时时间必须在 1000 到 120000 毫秒之间。',
-        errBaseUrl: 'Embedding 接口地址必须以 http:// 或 https:// 开头。',
+        errTimeout: '语义检索超时时间必须在 1000 到 120000 毫秒之间。',
+        errBaseUrl: '自定义 Embedding 接口地址必须以 http:// 或 https:// 开头。',
+        errModel: '请填写自定义 API 使用的 Embedding 模型。',
 
         memoryHeading: '浏览工作区记忆',
         memoryNote: '选择一个工作区来浏览、搜索、编辑、归档、导出和导入它的记忆。这里只显示当前 DSH 配置已知的工作区，以及本机已有记忆数据的工作区。',
@@ -259,7 +273,7 @@ window.__ModuleLoader__.load({
         selectWorkspace: '请选择工作区',
         wsCounts: '活跃 {active} / {max} · 归档 {archived} · 固定 {pinned}',
         detachedBadge: '当前配置未打开',
-        wsEmbeddingReady: '语义检索已就绪：{model}',
+        wsEmbeddingReady: '语义检索已就绪（自定义 API）：{model}',
         wsEmbeddingDisabled: '语义检索未启用，当前使用关键词检索。',
         stateLabel: '状态',
         stateAll: '全部',
@@ -273,7 +287,7 @@ window.__ModuleLoader__.load({
         searchPlaceholder: '搜索此工作区的记忆…',
         searchButton: '搜索',
         clearSearch: '清除',
-        semanticToggle: '可用时启用语义检索',
+        semanticToggle: '使用语义检索（自定义 API）',
         listHeading: '记忆列表（{total}）',
         listLoading: '正在读取记忆…',
         listEmpty: '这个工作区还没有记忆。',
@@ -433,6 +447,8 @@ window.__ModuleLoader__.load({
           const [settings, setSettings] = useState({
             autoSummarize: true,
             maxActiveMemories: DEFAULT_MAX_ACTIVE,
+            semanticSearchEnabled: false,
+            semanticSearchMode: 'session-model',
             embeddingProvider: 'none',
             embeddingBaseUrl: '',
             embeddingModel: '',
@@ -449,7 +465,7 @@ window.__ModuleLoader__.load({
           const [workspaceId, setWorkspaceId] = useState('')
           const [wsLoading, setWsLoading] = useState(true)
           const [wsError, setWsError] = useState('')
-          const [apiMeta, setApiMeta] = useState({ limits: {}, embedding: null })
+          const [apiMeta, setApiMeta] = useState({ limits: {}, embedding: null, semantic: null })
 
           const [stateFilter, setStateFilter] = useState('all')
           const [typeFilter, setTypeFilter] = useState('all')
@@ -491,6 +507,8 @@ window.__ModuleLoader__.load({
             setSettings({
               autoSummarize: value.autoSummarize !== false,
               maxActiveMemories: Number.isFinite(maxActive) && maxActive >= 1 ? Math.trunc(maxActive) : DEFAULT_MAX_ACTIVE,
+              semanticSearchEnabled: value.semanticSearchEnabled === true,
+              semanticSearchMode: value.semanticSearchMode === 'custom-api' ? 'custom-api' : 'session-model',
               embeddingProvider: value.embeddingProvider === 'openai-compatible' ? 'openai-compatible' : 'none',
               embeddingBaseUrl: String(value.embeddingBaseUrl ?? ''),
               embeddingModel: String(value.embeddingModel ?? ''),
@@ -510,7 +528,7 @@ window.__ModuleLoader__.load({
               const data = await requestJson('/workspaces')
               const list = Array.isArray(data.workspaces) ? data.workspaces : []
               setWorkspaces(list)
-              setApiMeta({ limits: data.limits || {}, embedding: data.embedding || null })
+              setApiMeta({ limits: data.limits || {}, embedding: data.embedding || null, semantic: data.semantic || null })
               setWorkspaceId(previous => {
                 const wanted = preferredId !== undefined && preferredId !== null ? preferredId : previous
                 if (wanted && list.some(item => item.id === wanted)) return wanted
@@ -605,7 +623,8 @@ window.__ModuleLoader__.load({
           }
 
           const workspace = workspaces.find(item => item.id === workspaceId) || null
-          const embeddingReady = Boolean(apiMeta.embedding && apiMeta.embedding.configured)
+          const semanticMeta = apiMeta.semantic || null
+          const semanticCustomReady = Boolean(semanticMeta && semanticMeta.enabled && semanticMeta.mode === 'custom-api' && semanticMeta.configured)
 
           async function saveSettings() {
             if (saving) return
@@ -622,14 +641,26 @@ window.__ModuleLoader__.load({
               return
             }
             const baseUrl = String(settings.embeddingBaseUrl || '').trim()
-            if (settings.embeddingProvider === 'openai-compatible' && baseUrl && !/^https?:\/\//i.test(baseUrl)) {
+            const semanticEnabled = Boolean(settings.semanticSearchEnabled)
+            const semanticMode = settings.semanticSearchMode === 'custom-api' ? 'custom-api' : 'session-model'
+            const customActive = semanticEnabled && semanticMode === 'custom-api'
+            if (customActive && baseUrl && !/^https?:\/\//i.test(baseUrl)) {
               setSettingsError(t('errBaseUrl'))
               return
             }
+            if (customActive && !String(settings.embeddingModel || '').trim()) {
+              setSettingsError(t('errModel'))
+              return
+            }
+            const provider = semanticMode === 'custom-api' || settings.embeddingProvider === 'openai-compatible'
+              ? 'openai-compatible'
+              : 'none'
             const changes = [
               { op: 'set', path: ['autoSummarize'], value: Boolean(settings.autoSummarize) },
               { op: 'set', path: ['maxActiveMemories'], value: maxActive },
-              { op: 'set', path: ['embeddingProvider'], value: settings.embeddingProvider === 'openai-compatible' ? 'openai-compatible' : 'none' },
+              { op: 'set', path: ['semanticSearchEnabled'], value: semanticEnabled },
+              { op: 'set', path: ['semanticSearchMode'], value: semanticMode },
+              { op: 'set', path: ['embeddingProvider'], value: provider },
               { op: 'set', path: ['embeddingBaseUrl'], value: baseUrl },
               { op: 'set', path: ['embeddingModel'], value: String(settings.embeddingModel || '').trim() },
               { op: 'set', path: ['embeddingTimeoutMs'], value: timeout },
@@ -917,7 +948,7 @@ window.__ModuleLoader__.load({
           const s = styles
           const settingsReady = snapshot.status === 'ready'
           const settingsDisabled = saving || !settingsReady || snapshot.writable === false
-          const embeddingsChosen = settings.embeddingProvider === 'openai-compatible'
+          const customApiFields = settings.semanticSearchEnabled && settings.semanticSearchMode === 'custom-api'
 
           function typeLabel(type) {
             if (type === 'reference') return t('typeReference')
@@ -1129,9 +1160,13 @@ window.__ModuleLoader__.load({
                 workspace.detached === true && h('span', { style: s.badge }, t('detachedBadge')),
               ),
               workspace && h('div', { style: s.hint },
-                embeddingReady
-                  ? tf('wsEmbeddingReady', { model: apiMeta.embedding.model || apiMeta.embedding.provider })
-                  : t('wsEmbeddingDisabled')),
+                semanticCustomReady
+                  ? tf('wsEmbeddingReady', { model: semanticMeta.model || semanticMeta.provider })
+                  : semanticMeta && semanticMeta.enabled && semanticMeta.mode === 'session-model'
+                    ? t('wsSessionModelEnabled')
+                    : semanticMeta && semanticMeta.enabled && semanticMeta.mode === 'custom-api'
+                      ? tf('wsEmbeddingIncomplete', { reason: semanticMeta.reason || t('wsEmbeddingDisabled') })
+                      : t('wsEmbeddingDisabled')),
               workspace && h('div', { style: s.row },
                 h('label', { style: s.field },
                   h('span', { style: s.labelText }, t('stateLabel')),
@@ -1183,11 +1218,11 @@ window.__ModuleLoader__.load({
                   onClick: clearSearch,
                 }, t('clearSearch')),
               ),
-              workspace && h('label', { style: { ...s.checkRow, opacity: embeddingReady ? 1 : 0.6 } },
+              workspace && h('label', { style: { ...s.checkRow, opacity: semanticCustomReady ? 1 : 0.6 } },
                 h('input', {
                   type: 'checkbox',
-                  checked: semantic && embeddingReady,
-                  disabled: !embeddingReady || busyAction !== '',
+                  checked: semantic && semanticCustomReady,
+                  disabled: !semanticCustomReady || busyAction !== '',
                   onChange: event => setSemantic(event.target.checked),
                 }),
                 h('span', {}, t('semanticToggle')),
@@ -1310,21 +1345,35 @@ window.__ModuleLoader__.load({
 
               h('h3', { style: { ...s.heading, marginTop: 20 } }, t('embeddingHeading')),
               h('p', { style: s.hint }, t('embeddingNote')),
-              h('div', { style: s.row },
+              h('label', { style: s.checkRow },
+                h('input', {
+                  type: 'checkbox',
+                  checked: Boolean(settings.semanticSearchEnabled),
+                  disabled: settingsDisabled,
+                  onChange: event => setSettings(previous => ({ ...previous, semanticSearchEnabled: event.target.checked })),
+                }),
+                h('span', {}, t('semanticEnabledLabel')),
+              ),
+              h('div', { style: s.hint }, t('semanticEnabledHint')),
+              settings.semanticSearchEnabled && h(React.Fragment, null,
                 h('label', { style: s.field },
-                  h('span', { style: s.labelText }, t('embProviderLabel')),
+                  h('span', { style: s.labelText }, t('semanticModeLabel')),
                   h('select', {
-                    value: settings.embeddingProvider,
+                    value: settings.semanticSearchMode,
                     disabled: settingsDisabled,
-                    onChange: event => setSettings(previous => ({ ...previous, embeddingProvider: event.target.value })),
+                    onChange: event => setSettings(previous => ({ ...previous, semanticSearchMode: event.target.value })),
                     style: selectStyle,
                   },
-                    h('option', { value: 'none', style: optionStyle }, t('embProviderNone')),
-                    h('option', { value: 'openai-compatible', style: optionStyle }, t('embProviderOpenAI')),
+                    h('option', { value: 'session-model', style: optionStyle }, t('semanticModeSession')),
+                    h('option', { value: 'custom-api', style: optionStyle }, t('semanticModeCustom')),
                   ),
                 ),
+                h('div', { style: s.hint },
+                  settings.semanticSearchMode === 'custom-api'
+                    ? t('semanticCustomHint')
+                    : t('semanticSessionHint')),
               ),
-              embeddingsChosen && h(React.Fragment, null,
+              customApiFields && h(React.Fragment, null,
                 h('div', { style: s.row },
                   h('label', { style: s.field },
                     h('span', { style: s.labelText }, t('embBaseUrlLabel')),
