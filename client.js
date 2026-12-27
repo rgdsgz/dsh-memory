@@ -69,6 +69,19 @@ window.__ModuleLoader__.load({
       },
     }
 
+    // Native select popups are painted by the browser outside the page surface.
+    // Give both the control and its options an opaque DSH theme background so
+    // inherited light text in dark mode never lands on the platform's white menu.
+    const selectStyle = {
+      ...styles.input,
+      color: 'var(--dsw-alias-label-primary, CanvasText)',
+      background: 'var(--dsw-alias-bg-layer-3, Canvas)',
+    }
+    const optionStyle = {
+      color: 'var(--dsw-alias-label-primary, CanvasText)',
+      background: 'var(--dsw-alias-bg-layer-3, Canvas)',
+    }
+
     const NS = 'dsh-memory'
     const ENTRY_ID = 'dsh-memory'
 
@@ -956,9 +969,9 @@ window.__ModuleLoader__.load({
                     value: draft.type,
                     disabled,
                     onChange: event => setDraftField('type', event.target.value),
-                    style: s.input,
+                    style: selectStyle,
                   },
-                    MEMORY_TYPES.map(type => h('option', { key: type, value: type }, typeLabel(type))),
+                    MEMORY_TYPES.map(type => h('option', { key: type, value: type, style: optionStyle }, typeLabel(type))),
                   ),
                 ),
                 h('label', { style: s.field },
@@ -1096,8 +1109,8 @@ window.__ModuleLoader__.load({
                       value: workspaceId,
                       disabled: wsLoading || busyAction !== '',
                       onChange: event => setWorkspaceId(event.target.value),
-                      style: s.input,
-                    }, workspaces.map(item => h('option', { key: item.id, value: item.id }, workspaceLabel(item)))),
+                      style: selectStyle,
+                    }, workspaces.map(item => h('option', { key: item.id, value: item.id, style: optionStyle }, workspaceLabel(item)))),
                 ),
                 h('button', {
                   type: 'button',
@@ -1126,11 +1139,11 @@ window.__ModuleLoader__.load({
                     value: stateFilter,
                     disabled: busyAction !== '',
                     onChange: event => setStateFilter(event.target.value),
-                    style: s.input,
+                    style: selectStyle,
                   },
-                    h('option', { value: 'all' }, t('stateAll')),
-                    h('option', { value: 'active' }, t('stateActive')),
-                    h('option', { value: 'archived' }, t('stateArchived')),
+                    h('option', { value: 'all', style: optionStyle }, t('stateAll')),
+                    h('option', { value: 'active', style: optionStyle }, t('stateActive')),
+                    h('option', { value: 'archived', style: optionStyle }, t('stateArchived')),
                   ),
                 ),
                 h('label', { style: s.field },
@@ -1139,10 +1152,10 @@ window.__ModuleLoader__.load({
                     value: typeFilter,
                     disabled: busyAction !== '',
                     onChange: event => setTypeFilter(event.target.value),
-                    style: s.input,
+                    style: selectStyle,
                   },
-                    h('option', { value: 'all' }, t('typeAll')),
-                    MEMORY_TYPES.map(type => h('option', { key: type, value: type }, typeLabel(type))),
+                    h('option', { value: 'all', style: optionStyle }, t('typeAll')),
+                    MEMORY_TYPES.map(type => h('option', { key: type, value: type, style: optionStyle }, typeLabel(type))),
                   ),
                 ),
               ),
@@ -1238,10 +1251,10 @@ window.__ModuleLoader__.load({
                   value: importConflict,
                   disabled,
                   onChange: event => setImportConflict(event.target.value),
-                  style: s.input,
+                  style: selectStyle,
                 },
-                  h('option', { value: 'skip' }, t('conflictSkip')),
-                  h('option', { value: 'overwrite' }, t('conflictOverwrite')),
+                  h('option', { value: 'skip', style: optionStyle }, t('conflictSkip')),
+                  h('option', { value: 'overwrite', style: optionStyle }, t('conflictOverwrite')),
                 ),
               ),
               h('div', { style: s.actions },
@@ -1304,10 +1317,10 @@ window.__ModuleLoader__.load({
                     value: settings.embeddingProvider,
                     disabled: settingsDisabled,
                     onChange: event => setSettings(previous => ({ ...previous, embeddingProvider: event.target.value })),
-                    style: s.input,
+                    style: selectStyle,
                   },
-                    h('option', { value: 'none' }, t('embProviderNone')),
-                    h('option', { value: 'openai-compatible' }, t('embProviderOpenAI')),
+                    h('option', { value: 'none', style: optionStyle }, t('embProviderNone')),
+                    h('option', { value: 'openai-compatible', style: optionStyle }, t('embProviderOpenAI')),
                   ),
                 ),
               ),

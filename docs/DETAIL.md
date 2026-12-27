@@ -209,7 +209,7 @@ produce and save a memory file, with the session cursor advancing only after
 the write.
 
 Version 0.2.0 added the memory browser, capacity/archive, semantic search and
-export/import; these are covered by 28 automated tests in
+export/import; these are covered by 29 automated tests in
 `test/memory.test.js` and `test/features.test.js`.
 
 Validated against DSH Desktop `0.4.0-rc.1` on 2026-12-27 in an isolated

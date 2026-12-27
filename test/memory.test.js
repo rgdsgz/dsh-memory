@@ -567,3 +567,13 @@ test('the workspace refresh button reloads the memory list, not only workspace m
   assert.match(clientSource, /onClick: \(\) => \{ void refreshMemoryData\(\) \},\s*\}, t\('refresh'\)\)/)
   assert.doesNotMatch(clientSource, /onClick: \(\) => \{ void loadWorkspaces\(workspaceId \|\| undefined\) \},\s*\}, t\('refresh'\)\)/)
 })
+
+test('native select controls and option popups use opaque DSH theme colors', () => {
+  const clientSource = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  assert.match(clientSource, /const selectStyle = \{[\s\S]*?color: 'var\(--dsw-alias-label-primary, CanvasText\)'[\s\S]*?background: 'var\(--dsw-alias-bg-layer-3, Canvas\)'/)
+  assert.match(clientSource, /const optionStyle = \{[\s\S]*?color: 'var\(--dsw-alias-label-primary, CanvasText\)'[\s\S]*?background: 'var\(--dsw-alias-bg-layer-3, Canvas\)'/)
+  assert.equal((clientSource.match(/h\('select'/g) || []).length, 6)
+  assert.equal((clientSource.match(/style: selectStyle/g) || []).length, 6)
+  assert.equal((clientSource.match(/h\('option'/g) || []).length, 11)
+  assert.equal((clientSource.match(/style: optionStyle/g) || []).length, 11)
+})
