@@ -560,3 +560,10 @@ test('the manifest is a DSH bundle with a client half and the expected locale/ic
   assert.match(patch, /id: dsh-memory/)
   assert.match(patch, /name: '@rgdsgz\/dsh-memory'/)
 })
+
+test('the workspace refresh button reloads the memory list, not only workspace metadata', () => {
+  const clientSource = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  assert.match(clientSource, /async function refreshMemoryData\(\)[\s\S]*?setRequestTick\(value => value \+ 1\)[\s\S]*?await loadWorkspaces\(workspaceId\)/)
+  assert.match(clientSource, /onClick: \(\) => \{ void refreshMemoryData\(\) \},\s*\}, t\('refresh'\)\)/)
+  assert.doesNotMatch(clientSource, /onClick: \(\) => \{ void loadWorkspaces\(workspaceId \|\| undefined\) \},\s*\}, t\('refresh'\)\)/)
+})

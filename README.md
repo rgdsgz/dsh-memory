@@ -462,7 +462,7 @@ A：查看设置页工作区信息里的状态或搜索结果里的 `semantic.me
 
 ```sh
 npm install       # 仅需 devDependency @deepseek-ai/schemastery
-npm test          # 27 项全部通过
+npm test          # 28 项全部通过
 node --check index.js
 node --check client.js
 ```
@@ -482,7 +482,7 @@ node --check client.js
 - `lib/summarizer.js`：通过 `ctx.llm` 调用当前会话模型并写回记忆（写入受容量规则保护）。
 - `lib/tools.js`：四个记忆工具的定义。
 - `client.js`：设置页 UI（自动摘要 / 容量 / 语义检索配置、记忆浏览器、导出导入；中英双语）。
-- `test/memory.test.js`、`test/features.test.js`：27 项测试。
+- `test/memory.test.js`、`test/features.test.js`：28 项测试。
 - [docs/DETAIL.md](docs/DETAIL.md)：英文简要设计说明。
 
 验证记录（2026-12-26，DSH Desktop `0.3.0-rc.5`，0.1.x 版本）：
@@ -493,7 +493,7 @@ node --check client.js
 - 自动摘要使用当前会话模型；短消息明确说“请记住”会绕过 120 字符阈值并生成记忆。
 - npm 与 GitHub 两种命令行安装均已在干净 profile 中实测通过。
 
-> 0.2.0 的新功能（设置页管理、容量归档、语义检索、导出导入）通过 27 项自动化测试验证。2026-12-27 另在 DSH Desktop `0.4.0-rc.1` 的隔离 `desktop` profile 中验证了真实界面：设置 → 记忆页面正常渲染；记忆列表加载、关键词搜索、打开记忆详情编辑器；选择记忆并导出到指定绝对路径生成 JSON 文件；导入时「跳过」报告跳过 2 条、「覆盖」报告更新 2 条，全程无控制台错误或失败请求。容量归档、语义检索降级、跨存储往返与跨工作区导入由自动化测试覆盖；未在两台真实机器间做端到端验证。
+> 0.2.0 的新功能（设置页管理、容量归档、语义检索、导出导入）通过 28 项自动化测试验证。2026-12-27 另在 DSH Desktop `0.4.0-rc.1` 的隔离 `desktop` profile 中验证了真实界面：设置 → 记忆页面正常渲染；记忆列表加载、关键词搜索、打开记忆详情编辑器；选择记忆并导出到指定绝对路径生成 JSON 文件；导入时「跳过」报告跳过 2 条、「覆盖」报告更新 2 条，全程无控制台错误或失败请求。容量归档、语义检索降级、跨存储往返与跨工作区导入由自动化测试覆盖；未在两台真实机器间做端到端验证。
 
 ## License
 

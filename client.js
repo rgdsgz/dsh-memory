@@ -1103,7 +1103,7 @@ window.__ModuleLoader__.load({
                   type: 'button',
                   style: { ...s.button, opacity: wsLoading ? 0.55 : 1 },
                   disabled: wsLoading,
-                  onClick: () => { void loadWorkspaces(workspaceId || undefined) },
+                  onClick: () => { void refreshMemoryData() },
                 }, t('refresh')),
               ),
               workspace && h('div', { style: s.metaLine },
