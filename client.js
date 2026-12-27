@@ -3,26 +3,70 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { useEffect, useState } = React
+    const { useEffect, useState, useRef } = React
+
+    const API_PREFIX = '/api/rgdsgz/dsh-memory'
+    const MAX_IMPORT_BYTES = 32 * 1024 * 1024
+    const MEMORY_TYPES = ['project', 'reference', 'feedback']
+    const DEFAULT_MAX_ACTIVE = 200
+    const DEFAULT_TIMEOUT_MS = 20000
 
     const styles = {
-      page: { maxWidth: 760, width: '100%', padding: '8px 4px 28px', boxSizing: 'border-box' },
+      page: { maxWidth: 1000, width: '100%', padding: '8px 4px 32px', boxSizing: 'border-box' },
       title: { margin: '0 0 6px', fontSize: 22, fontWeight: 650 },
       subtitle: { margin: '0 0 12px', fontSize: 14, lineHeight: 1.55, opacity: 0.86 },
       note: { margin: '0 0 8px', fontSize: 12.5, lineHeight: 1.55, opacity: 0.72 },
       warn: { margin: '8px 0', fontSize: 12.5, lineHeight: 1.5, opacity: 0.9 },
       card: { border: '1px solid rgba(128,128,128,0.32)', borderRadius: 10, padding: 16, marginTop: 16 },
       heading: { margin: '0 0 6px', fontSize: 15.5, fontWeight: 600 },
+      subheading: { margin: '10px 0 4px', fontSize: 13.5, fontWeight: 600 },
       hint: { display: 'block', margin: '4px 0 0', fontSize: 12, lineHeight: 1.5, opacity: 0.68 },
-      checkRow: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 16, fontSize: 13 },
-      actions: { display: 'flex', gap: 8, marginTop: 16 },
+      checkRow: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 13 },
+      actions: { display: 'flex', gap: 8, marginTop: 16, flexWrap: 'wrap', alignItems: 'center' },
       button: {
         padding: '7px 12px', color: 'inherit', background: 'rgba(128,128,128,0.14)',
         border: '1px solid rgba(128,128,128,0.45)', borderRadius: 7, font: 'inherit',
         fontSize: 12.5, cursor: 'pointer', whiteSpace: 'nowrap',
       },
-      notice: { marginTop: 14, fontSize: 12.5, lineHeight: 1.5 },
-      error: { marginTop: 14, fontSize: 12.5, lineHeight: 1.5, opacity: 0.9 },
+      danger: { borderColor: 'rgba(220,76,76,0.65)' },
+      notice: { marginTop: 14, fontSize: 12.5, lineHeight: 1.5, overflowWrap: 'anywhere' },
+      error: { marginTop: 14, fontSize: 12.5, lineHeight: 1.5, opacity: 0.92, overflowWrap: 'anywhere' },
+      row: { display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' },
+      field: { display: 'flex', flexDirection: 'column', gap: 4, marginTop: 10, flex: '1 1 220px', minWidth: 0 },
+      labelText: { fontSize: 12.5, fontWeight: 600, opacity: 0.88 },
+      input: {
+        padding: '7px 9px', color: 'inherit', background: 'rgba(128,128,128,0.08)',
+        border: '1px solid rgba(128,128,128,0.45)', borderRadius: 7, font: 'inherit',
+        fontSize: 13, boxSizing: 'border-box', width: '100%', minWidth: 0,
+      },
+      textarea: {
+        padding: '7px 9px', color: 'inherit', background: 'rgba(128,128,128,0.08)',
+        border: '1px solid rgba(128,128,128,0.45)', borderRadius: 7, font: 'inherit',
+        fontSize: 13, boxSizing: 'border-box', width: '100%', minHeight: 130,
+        resize: 'vertical', lineHeight: 1.5,
+      },
+      split: { display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'flex-start', marginTop: 6 },
+      column: { flex: '1 1 300px', minWidth: 0 },
+      columnWide: { flex: '1 1 360px', minWidth: 0 },
+      searchForm: { display: 'flex', gap: 8, alignItems: 'center', flex: '1 1 280px', marginTop: 10, flexWrap: 'wrap' },
+      listHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginTop: 12 },
+      item: {
+        display: 'flex', alignItems: 'flex-start', gap: 9, padding: '8px 10px',
+        border: '1px solid rgba(128,128,128,0.28)', borderRadius: 8, marginTop: 8,
+      },
+      itemActive: { background: 'rgba(80,140,255,0.12)', borderColor: 'rgba(80,140,255,0.55)' },
+      itemMain: {
+        flex: 1, minWidth: 0, textAlign: 'left', color: 'inherit', background: 'transparent',
+        border: 'none', padding: 0, cursor: 'pointer', font: 'inherit',
+      },
+      itemTitleRow: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
+      itemTitle: { fontSize: 13.5, fontWeight: 600, overflowWrap: 'anywhere' },
+      itemDesc: { fontSize: 12.5, lineHeight: 1.45, opacity: 0.78, marginTop: 4, overflowWrap: 'anywhere' },
+      metaLine: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', fontSize: 11.5, opacity: 0.68, marginTop: 5 },
+      badge: {
+        fontSize: 11, lineHeight: 1.4, padding: '0 6px', border: '1px solid rgba(128,128,128,0.4)',
+        borderRadius: 999, opacity: 0.9, whiteSpace: 'nowrap',
+      },
     }
 
     const NS = 'dsh-memory'
@@ -39,12 +83,120 @@ window.__ModuleLoader__.load({
         modelNote: 'Automatic summaries use the current session’s model through DSH’s own LLM service. No API key needs to be configured here; search and manual saves do not call a model.',
         autoLabel: 'Automatically summarize new conversation',
         autoHint: 'Runs after each turn using the current session model. Changes apply to the next turn.',
+        capacityHeading: 'Active capacity',
+        capacityHint: 'When a workspace has more active memories than this limit, the least-recently-updated unpinned memories are moved to the archive automatically. Pinned memories are never archived automatically. Archived memories stay searchable and can be restored.',
+        capacityLabel: 'Active memory limit per workspace (1–5000)',
+        embeddingHeading: 'Semantic search (optional)',
+        embeddingNote: 'Keyword search works without any configuration. To make search semantic, connect an OpenAI-compatible embeddings endpoint. Only memory text and search queries are sent there for vectors; prompts and automatic summaries still use the current session model through DSH.',
+        embProviderLabel: 'Embedding provider',
+        embProviderNone: 'Disabled (keyword search only)',
+        embProviderOpenAI: 'OpenAI-compatible',
+        embBaseUrlLabel: 'Base URL',
+        embBaseUrlHint: 'For example https://api.openai.com/v1. Requests are sent to {baseUrl}/embeddings.',
+        embModelLabel: 'Embedding model',
+        embModelHint: 'For example text-embedding-3-small.',
+        embTimeoutLabel: 'Timeout (ms)',
+        embTimeoutHint: '1000–120000 ms per request.',
+        embKeyLabel: 'API key',
+        embKeyPlaceholderNew: 'Enter an API key (optional)',
+        embKeyPlaceholderConfigured: 'A key is saved; leave blank to keep it',
+        embKeyHint: 'A saved key is never shown again. It is stored in the DSH profile configuration.',
+        embClearKey: 'Clear saved API key',
         save: 'Save settings',
         saved: 'Settings saved.',
         saveFailed: 'The settings were not saved.',
-        loading: 'Loading settings…',
+        loadingSettings: 'Loading settings…',
         unavailable: 'These settings are unavailable in the current profile.',
         readOnly: 'These settings are read-only in this window.',
+        errMaxActive: 'The active memory limit must be a whole number between 1 and 5000.',
+        errTimeout: 'The embedding timeout must be between 1000 and 120000 ms.',
+        errBaseUrl: 'The embedding base URL must start with http:// or https://.',
+
+        memoryHeading: 'Browse workspace memories',
+        memoryNote: 'Pick a workspace to browse, search, edit, archive, export and import its memories. Only workspaces known to this DSH profile and workspaces that already have memory stored locally are listed.',
+        refresh: 'Refresh',
+        loadingWorkspaces: 'Loading workspaces…',
+        workspacesLabel: 'Workspace',
+        noWorkspaces: 'No DSH workspace is available yet. Create or open a workspace first.',
+        selectWorkspace: 'Select a workspace',
+        wsCounts: '{active} active / {max} · {archived} archived · {pinned} pinned',
+        detachedBadge: 'Not open in this profile',
+        wsEmbeddingReady: 'Semantic search ready: {model}',
+        wsEmbeddingDisabled: 'Semantic search is off; keyword search is used.',
+        stateLabel: 'State',
+        stateAll: 'All',
+        stateActive: 'Active',
+        stateArchived: 'Archived',
+        typeLabel: 'Type',
+        typeAll: 'All types',
+        typeProject: 'Project',
+        typeReference: 'Reference',
+        typeFeedback: 'Feedback',
+        searchPlaceholder: 'Search this workspace…',
+        searchButton: 'Search',
+        clearSearch: 'Clear',
+        semanticToggle: 'Use semantic search when available',
+        listHeading: 'Memories ({total})',
+        listLoading: 'Loading memories…',
+        listEmpty: 'No memories in this workspace yet.',
+        listNoResult: 'No memories match the current search and filters.',
+        selectAll: 'Select all in list',
+        selectedCount: '{count} selected',
+        pinnedBadge: 'Pinned',
+        archivedBadge: 'Archived',
+        newMemory: 'New memory',
+        closeEditor: 'Close',
+        detailHeadingNew: 'New memory',
+        detailHeading: 'Memory details',
+        titleField: 'Title',
+        descriptionField: 'Description',
+        descriptionHint: 'Optional; derived from the content when left blank.',
+        typeField: 'Type',
+        tagsField: 'Tags',
+        tagsHint: 'Separate tags with commas.',
+        contentField: 'Content',
+        contentHint: 'Markdown is supported.',
+        pinnedField: 'Pin this memory',
+        pinnedHint: 'Pinned memories are never archived automatically.',
+        editArchivedNote: 'This memory is archived. Saving edits restores it to the active tier.',
+        saveMemory: 'Save memory',
+        saving: 'Saving…',
+        working: 'Working…',
+        deleteMemory: 'Delete',
+        archiveMemory: 'Archive',
+        restoreMemory: 'Restore',
+        confirmDelete: 'Delete this memory permanently? This cannot be undone.',
+        memorySaved: 'Memory saved.',
+        memoryCreated: 'Memory created.',
+        memoryDeleted: 'Memory deleted.',
+        memoryArchived: 'Memory archived.',
+        memoryRestored: 'Memory restored.',
+        evictedSuffix: '{n} older unpinned memory(ies) were moved to the archive.',
+        editorEmpty: 'Select a memory from the list, or create a new one.',
+        detailLoading: 'Loading memory…',
+
+        transferHeading: 'Copy memories to another machine',
+        transferNote: 'Exports are plain JSON files containing the full text of the selected memories. Keep them private. On another machine with this plugin, open the same settings page, choose a workspace and import the file.',
+        exportTitle: 'Export selected memories',
+        exportPathLabel: 'Save to (file or folder path)',
+        exportPathHint: 'Leave blank to use the timestamped default under DSH_HOME/storages/dsh-memory/exports. Relative paths resolve against your home folder.',
+        exportPathPlaceholder: 'Default: {path}',
+        exportSelected: 'Export selected ({count})',
+        exporting: 'Exporting…',
+        exportedNotice: 'Exported {count} memory(ies) to: {path}',
+        importTitle: 'Import an export file',
+        importNote: 'Conflicts (same id or same title) are skipped or overwritten as you choose. If the active tier exceeds its limit, the least-recently-updated unpinned memories are archived.',
+        importFileLabel: 'Export file (.json)',
+        importFileNote: 'Choose a file exported by dsh-memory. Nothing is uploaded.',
+        conflictLabel: 'On conflicts',
+        conflictSkip: 'Keep existing memories (skip)',
+        conflictOverwrite: 'Overwrite existing memories',
+        importButton: 'Import into this workspace',
+        importing: 'Importing…',
+        importNotice: 'Import finished: {imported} added, {updated} updated, {skipped} skipped, {archived} archived.',
+        noFileSelected: 'Choose an export file first.',
+        importFileReadFailed: 'The selected file could not be read.',
+        errFileTooBig: 'The selected file is larger than 32 MB.',
       },
       zh: {
         nav: '记忆',
@@ -56,13 +208,195 @@ window.__ModuleLoader__.load({
         modelNote: '自动摘要通过 DSH 的模型服务使用当前会话的模型，这里不需要填写 API Key。搜索和手动保存不调用模型。',
         autoLabel: '自动总结新对话',
         autoHint: '每轮对话结束后用当前会话的模型自动总结，修改在下一轮生效。',
+        capacityHeading: '活跃记忆容量',
+        capacityHint: '当工作区的活跃记忆超过此上限时，最久未更新且未固定的记忆会自动移入归档区；固定记忆永远不会被自动归档。归档的记忆仍可搜索，并可随时恢复。',
+        capacityLabel: '每个工作区的活跃记忆上限（1–5000）',
+        embeddingHeading: '语义检索（可选）',
+        embeddingNote: '关键词检索无需任何配置即可使用。如需语义检索，可接入兼容 OpenAI 的 Embeddings 服务。只会把记忆内容和搜索词发送给该服务用于生成向量；对话摘要仍通过 DSH 使用当前会话模型。',
+        embProviderLabel: 'Embedding 提供方',
+        embProviderNone: '关闭（仅关键词检索）',
+        embProviderOpenAI: 'OpenAI 兼容接口',
+        embBaseUrlLabel: '接口地址（Base URL）',
+        embBaseUrlHint: '例如 https://api.openai.com/v1，请求会发往 {baseUrl}/embeddings。',
+        embModelLabel: 'Embedding 模型',
+        embModelHint: '例如 text-embedding-3-small。',
+        embTimeoutLabel: '超时时间（毫秒）',
+        embTimeoutHint: '每次请求 1000–120000 毫秒。',
+        embKeyLabel: 'API Key',
+        embKeyPlaceholderNew: '输入 API Key（可选）',
+        embKeyPlaceholderConfigured: '已保存 Key，留空表示保持不变',
+        embKeyHint: '已保存的 Key 不会回显，仅保存在 DSH 的配置文件中。',
+        embClearKey: '清除已保存的 API Key',
         save: '保存设置',
         saved: '设置已保存。',
         saveFailed: '设置未能保存。',
-        loading: '正在读取设置…',
+        loadingSettings: '正在读取设置…',
         unavailable: '当前配置中无法使用这些设置。',
         readOnly: '当前窗口中的设置为只读。',
+        errMaxActive: '活跃记忆上限必须是 1 到 5000 之间的整数。',
+        errTimeout: 'Embedding 超时时间必须在 1000 到 120000 毫秒之间。',
+        errBaseUrl: 'Embedding 接口地址必须以 http:// 或 https:// 开头。',
+
+        memoryHeading: '浏览工作区记忆',
+        memoryNote: '选择一个工作区来浏览、搜索、编辑、归档、导出和导入它的记忆。这里只显示当前 DSH 配置已知的工作区，以及本机已有记忆数据的工作区。',
+        refresh: '刷新',
+        loadingWorkspaces: '正在读取工作区…',
+        workspacesLabel: '工作区',
+        noWorkspaces: '还没有可用的 DSH 工作区，请先创建或打开一个工作区。',
+        selectWorkspace: '请选择工作区',
+        wsCounts: '活跃 {active} / {max} · 归档 {archived} · 固定 {pinned}',
+        detachedBadge: '当前配置未打开',
+        wsEmbeddingReady: '语义检索已就绪：{model}',
+        wsEmbeddingDisabled: '语义检索未启用，当前使用关键词检索。',
+        stateLabel: '状态',
+        stateAll: '全部',
+        stateActive: '活跃',
+        stateArchived: '已归档',
+        typeLabel: '类型',
+        typeAll: '全部类型',
+        typeProject: '项目',
+        typeReference: '参考',
+        typeFeedback: '反馈',
+        searchPlaceholder: '搜索此工作区的记忆…',
+        searchButton: '搜索',
+        clearSearch: '清除',
+        semanticToggle: '可用时启用语义检索',
+        listHeading: '记忆列表（{total}）',
+        listLoading: '正在读取记忆…',
+        listEmpty: '这个工作区还没有记忆。',
+        listNoResult: '没有符合当前搜索和筛选条件的记忆。',
+        selectAll: '全选当前列表',
+        selectedCount: '已选 {count} 条',
+        pinnedBadge: '已固定',
+        archivedBadge: '已归档',
+        newMemory: '新建记忆',
+        closeEditor: '关闭',
+        detailHeadingNew: '新建记忆',
+        detailHeading: '记忆详情',
+        titleField: '标题',
+        descriptionField: '描述',
+        descriptionHint: '可选；留空时根据正文自动生成。',
+        typeField: '类型',
+        tagsField: '标签',
+        tagsHint: '多个标签用逗号分隔。',
+        contentField: '正文',
+        contentHint: '支持 Markdown。',
+        pinnedField: '固定这条记忆',
+        pinnedHint: '固定的记忆不会被自动归档。',
+        editArchivedNote: '这条记忆已归档。保存修改会把它恢复到活跃区。',
+        saveMemory: '保存记忆',
+        saving: '正在保存…',
+        working: '处理中…',
+        deleteMemory: '删除',
+        archiveMemory: '归档',
+        restoreMemory: '恢复',
+        confirmDelete: '确定永久删除这条记忆吗？此操作无法撤销。',
+        memorySaved: '记忆已保存。',
+        memoryCreated: '记忆已创建。',
+        memoryDeleted: '记忆已删除。',
+        memoryArchived: '记忆已归档。',
+        memoryRestored: '记忆已恢复。',
+        evictedSuffix: '已自动归档 {n} 条较久未更新且未固定的记忆。',
+        editorEmpty: '从左侧列表选择一条记忆，或新建一条。',
+        detailLoading: '正在读取记忆…',
+
+        transferHeading: '把记忆复制到另一台机器',
+        transferNote: '导出文件是纯 JSON，包含所选记忆的完整正文，请妥善保管。在另一台装有本插件的机器上打开同一设置页面，选择工作区后导入该文件即可。',
+        exportTitle: '导出所选记忆',
+        exportPathLabel: '导出到（文件或文件夹路径）',
+        exportPathHint: '留空则使用 DSH_HOME/storages/dsh-memory/exports 下带时间戳的默认路径；相对路径相对于用户主目录解析。',
+        exportPathPlaceholder: '默认：{path}',
+        exportSelected: '导出所选（{count}）',
+        exporting: '正在导出…',
+        exportedNotice: '已导出 {count} 条记忆到：{path}',
+        importTitle: '导入导出文件',
+        importNote: '遇到冲突（相同 ID 或相同标题）时按你的选择跳过或覆盖。导入后如果活跃记忆超过上限，最久未更新且未固定的记忆会被自动归档。',
+        importFileLabel: '导出文件（.json）',
+        importFileNote: '选择由 dsh-memory 导出的文件，文件内容不会上传到网络。',
+        conflictLabel: '冲突处理',
+        conflictSkip: '保留现有记忆（跳过）',
+        conflictOverwrite: '覆盖现有记忆',
+        importButton: '导入到当前工作区',
+        importing: '正在导入…',
+        importNotice: '导入完成：新增 {imported} 条，更新 {updated} 条，跳过 {skipped} 条，归档 {archived} 条。',
+        noFileSelected: '请先选择导出文件。',
+        importFileReadFailed: '读取所选文件失败。',
+        errFileTooBig: '所选文件超过 32 MB。',
       },
+    }
+
+    async function requestJson(path, { method = 'GET', body } = {}) {
+      const init = {
+        method,
+        credentials: 'same-origin',
+        headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }
+      let response
+      try {
+        response = await fetch(API_PREFIX + path, init)
+      } catch (caught) {
+        const error = new Error(caught?.message || 'network request failed')
+        error.code = 'NETWORK_ERROR'
+        throw error
+      }
+      let data = null
+      try {
+        data = await response.json()
+      } catch {
+        data = null
+      }
+      if (!response.ok || !data || data.ok === false) {
+        const error = new Error(data?.error?.message || `HTTP ${response.status}`)
+        error.code = data?.error?.code || 'HTTP_ERROR'
+        error.status = response.status
+        throw error
+      }
+      return data
+    }
+
+    function emptyDraft() {
+      return { title: '', description: '', type: 'project', tags: '', content: '', pinned: false }
+    }
+
+    function draftFromMemory(memory) {
+      return {
+        title: memory.title || '',
+        description: memory.description || '',
+        type: memory.type || 'project',
+        tags: Array.isArray(memory.tags) ? memory.tags.join(', ') : '',
+        content: memory.content || '',
+        pinned: memory.pinned === true,
+      }
+    }
+
+    function parseTags(text) {
+      return String(text || '')
+        .split(/[,，\n]/)
+        .map(tag => tag.trim())
+        .filter(Boolean)
+    }
+
+    function formatTime(value) {
+      const ms = Date.parse(value)
+      if (!Number.isFinite(ms)) return value || ''
+      return new Date(ms).toLocaleString()
+    }
+
+    function formatBytes(value) {
+      if (!Number.isFinite(value)) return ''
+      if (value < 1024) return `${value} B`
+      if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
+      return `${(value / (1024 * 1024)).toFixed(1)} MB`
+    }
+
+    function readFileText(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result || ''))
+        reader.onerror = () => reject(reader.error || new Error('read failed'))
+        reader.readAsText(file)
+      })
     }
 
     return {
@@ -72,40 +406,854 @@ window.__ModuleLoader__.load({
         const t = ctx.locale.bind(NS)
         const form = ctx.configForms.get(ENTRY_ID)
 
-        function MemorySettings() {
-          const [snapshot, setSnapshot] = useState(() => form.getSnapshot())
-          const [autoSummarize, setAutoSummarize] = useState(true)
-          const [busy, setBusy] = useState(false)
-          const [notice, setNotice] = useState('')
-          const [error, setError] = useState('')
+        function tf(key, vars) {
+          const template = String(t(key))
+          return template.replace(/\{(\w+)\}/g, (match, name) => (
+            vars && vars[name] !== undefined && vars[name] !== null ? String(vars[name]) : match
+          ))
+        }
 
-          useEffect(() => form.subscribe(() => setSnapshot(form.getSnapshot())), [])
+        function MemorySettings() {
+          const [snapshot, setSnapshot] = useState(() => (form && typeof form.getSnapshot === 'function')
+            ? (form.getSnapshot() || { status: 'unavailable' })
+            : { status: 'unavailable' })
+          const [settings, setSettings] = useState({
+            autoSummarize: true,
+            maxActiveMemories: DEFAULT_MAX_ACTIVE,
+            embeddingProvider: 'none',
+            embeddingBaseUrl: '',
+            embeddingModel: '',
+            embeddingTimeoutMs: DEFAULT_TIMEOUT_MS,
+          })
+          const [apiKey, setApiKey] = useState('')
+          const [apiKeyConfigured, setApiKeyConfigured] = useState(false)
+          const [clearApiKey, setClearApiKey] = useState(false)
+          const [saving, setSaving] = useState(false)
+          const [settingsNotice, setSettingsNotice] = useState('')
+          const [settingsError, setSettingsError] = useState('')
+
+          const [workspaces, setWorkspaces] = useState([])
+          const [workspaceId, setWorkspaceId] = useState('')
+          const [wsLoading, setWsLoading] = useState(true)
+          const [wsError, setWsError] = useState('')
+          const [apiMeta, setApiMeta] = useState({ limits: {}, embedding: null })
+
+          const [stateFilter, setStateFilter] = useState('all')
+          const [typeFilter, setTypeFilter] = useState('all')
+          const [queryInput, setQueryInput] = useState('')
+          const [query, setQuery] = useState('')
+          const [semantic, setSemantic] = useState(true)
+          const [requestTick, setRequestTick] = useState(0)
+          const [listMemories, setListMemories] = useState([])
+          const [listInfo, setListInfo] = useState({ mode: 'list', total: 0, semantic: null, stats: null })
+          const [listLoading, setListLoading] = useState(false)
+          const [listLoaded, setListLoaded] = useState(false)
+          const [listError, setListError] = useState('')
+          const [selected, setSelected] = useState(() => new Set())
+
+          const [detail, setDetail] = useState(null)
+          const [isNew, setIsNew] = useState(false)
+          const [draft, setDraft] = useState(emptyDraft)
+          const [detailLoading, setDetailLoading] = useState(false)
+          const [busyAction, setBusyAction] = useState('')
+
+          const [exportPath, setExportPath] = useState('')
+          const [importFile, setImportFile] = useState(null)
+          const [importConflict, setImportConflict] = useState('skip')
+
+          const workspaceRef = useRef(workspaceId)
+          workspaceRef.current = workspaceId
+          const fileInputRef = useRef(null)
+
+          useEffect(() => {
+            if (!form || typeof form.subscribe !== 'function') return undefined
+            return form.subscribe(() => setSnapshot(form.getSnapshot() || { status: 'unavailable' }))
+          }, [])
+
           useEffect(() => {
             if (snapshot.status !== 'ready' || !snapshot.value) return
-            setAutoSummarize(snapshot.value.autoSummarize !== false)
+            const value = snapshot.value
+            const maxActive = Number(value.maxActiveMemories)
+            const timeout = Number(value.embeddingTimeoutMs)
+            setSettings({
+              autoSummarize: value.autoSummarize !== false,
+              maxActiveMemories: Number.isFinite(maxActive) && maxActive >= 1 ? Math.trunc(maxActive) : DEFAULT_MAX_ACTIVE,
+              embeddingProvider: value.embeddingProvider === 'openai-compatible' ? 'openai-compatible' : 'none',
+              embeddingBaseUrl: String(value.embeddingBaseUrl ?? ''),
+              embeddingModel: String(value.embeddingModel ?? ''),
+              embeddingTimeoutMs: Number.isFinite(timeout) && timeout >= 1000 ? Math.trunc(timeout) : DEFAULT_TIMEOUT_MS,
+            })
+            // Secret fields are usually redacted when read back. Only a truthy
+            // value proves a key exists; clearing it is handled after a save.
+            if (value.embeddingApiKey) setApiKeyConfigured(true)
+            setApiKey('')
+            setClearApiKey(false)
           }, [snapshot.status, snapshot.revision])
 
-          const settingsReady = snapshot.status === 'ready'
-          const disabled = busy || !settingsReady || snapshot.writable === false
+          async function loadWorkspaces(preferredId) {
+            setWsLoading(true)
+            setWsError('')
+            try {
+              const data = await requestJson('/workspaces')
+              const list = Array.isArray(data.workspaces) ? data.workspaces : []
+              setWorkspaces(list)
+              setApiMeta({ limits: data.limits || {}, embedding: data.embedding || null })
+              setWorkspaceId(previous => {
+                const wanted = preferredId !== undefined && preferredId !== null ? preferredId : previous
+                if (wanted && list.some(item => item.id === wanted)) return wanted
+                return list[0]?.id || ''
+              })
+            } catch (caught) {
+              setWsError(caught?.message || t('saveFailed'))
+            } finally {
+              setWsLoading(false)
+            }
+          }
+
+          useEffect(() => {
+            void loadWorkspaces()
+          }, [])
+
+          // Switching workspaces resets per-workspace UI state.
+          useEffect(() => {
+            setDetail(null)
+            setIsNew(false)
+            setDraft(emptyDraft())
+            setDetailLoading(false)
+            setSelected(new Set())
+            setActionNotice('')
+            setActionError('')
+            setQueryInput('')
+            setQuery('')
+            setStateFilter('all')
+            setTypeFilter('all')
+            setExportPath('')
+          }, [workspaceId])
+
+          useEffect(() => {
+            if (!workspaceId) {
+              setListMemories([])
+              setListInfo({ mode: 'list', total: 0, semantic: null, stats: null })
+              setListLoading(false)
+              setListLoaded(false)
+              return undefined
+            }
+            let cancelled = false
+            setListLoading(true)
+            setListError('')
+            const params = new URLSearchParams({ workspaceId, state: stateFilter })
+            if (typeFilter !== 'all') params.set('type', typeFilter)
+            if (query) {
+              params.set('query', query)
+              params.set('limit', '30')
+              if (!semantic) params.set('semantic', '0')
+            }
+            requestJson(`/memories?${params.toString()}`)
+              .then(data => {
+                if (cancelled) return
+                const memories = Array.isArray(data.memories) ? data.memories : []
+                setListMemories(memories)
+                setListInfo({
+                  mode: data.mode || 'list',
+                  total: Number.isFinite(data.total) ? data.total : memories.length,
+                  semantic: data.semantic || null,
+                  stats: data.stats || null,
+                })
+                const ids = new Set(memories.map(memory => memory.id))
+                setSelected(previous => {
+                  const next = new Set([...previous].filter(id => ids.has(id)))
+                  return next.size === previous.size ? previous : next
+                })
+                setListLoaded(true)
+              })
+              .catch(caught => {
+                if (cancelled) return
+                setListError(caught?.message || t('listNoResult'))
+                setListLoaded(true)
+              })
+              .finally(() => {
+                if (!cancelled) setListLoading(false)
+              })
+            return () => { cancelled = true }
+          }, [workspaceId, stateFilter, typeFilter, query, semantic, requestTick])
+
+          const [actionNotice, setActionNotice] = useState('')
+          const [actionError, setActionError] = useState('')
+
+          function clearActionMessages() {
+            setActionNotice('')
+            setActionError('')
+          }
+
+          async function refreshMemoryData() {
+            if (!workspaceId) return
+            setRequestTick(value => value + 1)
+            await loadWorkspaces(workspaceId)
+          }
+
+          const workspace = workspaces.find(item => item.id === workspaceId) || null
+          const embeddingReady = Boolean(apiMeta.embedding && apiMeta.embedding.configured)
 
           async function saveSettings() {
-            setBusy(true)
-            setNotice('')
-            setError('')
+            if (saving) return
+            setSettingsNotice('')
+            setSettingsError('')
+            const maxActive = Number(settings.maxActiveMemories)
+            if (!Number.isInteger(maxActive) || maxActive < 1 || maxActive > 5000) {
+              setSettingsError(t('errMaxActive'))
+              return
+            }
+            const timeout = Number(settings.embeddingTimeoutMs)
+            if (!Number.isInteger(timeout) || timeout < 1000 || timeout > 120000) {
+              setSettingsError(t('errTimeout'))
+              return
+            }
+            const baseUrl = String(settings.embeddingBaseUrl || '').trim()
+            if (settings.embeddingProvider === 'openai-compatible' && baseUrl && !/^https?:\/\//i.test(baseUrl)) {
+              setSettingsError(t('errBaseUrl'))
+              return
+            }
+            const changes = [
+              { op: 'set', path: ['autoSummarize'], value: Boolean(settings.autoSummarize) },
+              { op: 'set', path: ['maxActiveMemories'], value: maxActive },
+              { op: 'set', path: ['embeddingProvider'], value: settings.embeddingProvider === 'openai-compatible' ? 'openai-compatible' : 'none' },
+              { op: 'set', path: ['embeddingBaseUrl'], value: baseUrl },
+              { op: 'set', path: ['embeddingModel'], value: String(settings.embeddingModel || '').trim() },
+              { op: 'set', path: ['embeddingTimeoutMs'], value: timeout },
+            ]
+            const typedKey = apiKey.trim()
+            const clearing = clearApiKey
+            if (clearing) changes.push({ op: 'set', path: ['embeddingApiKey'], value: '' })
+            else if (typedKey) changes.push({ op: 'set', path: ['embeddingApiKey'], value: typedKey })
+            setSaving(true)
             try {
-              const ok = await form.mutate([
-                { op: 'set', path: ['autoSummarize'], value: Boolean(autoSummarize) },
-              ])
-              if (ok) setNotice(t('saved'))
-              else setError(t('saveFailed'))
+              const ok = await form.mutate(changes)
+              if (ok) {
+                setSettingsNotice(t('saved'))
+                setApiKey('')
+                setClearApiKey(false)
+                if (clearing) setApiKeyConfigured(false)
+                else if (typedKey) setApiKeyConfigured(true)
+                await loadWorkspaces(workspaceId || undefined)
+              } else {
+                setSettingsError(t('saveFailed'))
+              }
             } catch (caught) {
-              setError(caught?.message || t('saveFailed'))
+              setSettingsError(caught?.message || t('saveFailed'))
             } finally {
-              setBusy(false)
+              setSaving(false)
+            }
+          }
+
+          async function openMemory(id) {
+            if (!workspaceId) return
+            const wsId = workspaceId
+            clearActionMessages()
+            setDetailLoading(true)
+            setDetail(null)
+            setIsNew(false)
+            try {
+              const params = new URLSearchParams({ workspaceId: wsId, id })
+              const data = await requestJson(`/memory?${params.toString()}`)
+              if (workspaceRef.current !== wsId) return
+              setDetail(data.memory)
+              setDraft(draftFromMemory(data.memory))
+            } catch (caught) {
+              if (workspaceRef.current === wsId) setActionError(caught?.message || String(caught))
+            } finally {
+              if (workspaceRef.current === wsId) setDetailLoading(false)
+            }
+          }
+
+          function startNew() {
+            clearActionMessages()
+            setDetail(null)
+            setIsNew(true)
+            setDraft(emptyDraft())
+            setDetailLoading(false)
+          }
+
+          function closeEditor() {
+            setDetail(null)
+            setIsNew(false)
+            setDraft(emptyDraft())
+          }
+
+          function setDraftField(key, value) {
+            setDraft(previous => ({ ...previous, [key]: value }))
+          }
+
+          function evictSuffix(ids) {
+            return Array.isArray(ids) && ids.length > 0
+              ? ` ${tf('evictedSuffix', { n: ids.length })}`
+              : ''
+          }
+
+          async function saveMemory() {
+            if (!workspaceId || busyAction) return
+            clearActionMessages()
+            setBusyAction('save')
+            const wasNew = isNew
+            try {
+              const payload = {
+                title: draft.title,
+                description: draft.description,
+                type: draft.type,
+                tags: parseTags(draft.tags),
+                content: draft.content,
+                pinned: Boolean(draft.pinned),
+              }
+              const data = wasNew
+                ? await requestJson('/memory', { method: 'POST', body: { workspaceId, ...payload } })
+                : await requestJson('/memory/update', {
+                  method: 'POST',
+                  body: { workspaceId, id: detail.id, patch: payload },
+                })
+              setDetail(data.memory)
+              setDraft(draftFromMemory(data.memory))
+              setIsNew(false)
+              setActionNotice((wasNew ? t('memoryCreated') : t('memorySaved')) + evictSuffix(data.archivedIds))
+              await refreshMemoryData()
+            } catch (caught) {
+              setActionError(caught?.message || String(caught))
+            } finally {
+              setBusyAction('')
+            }
+          }
+
+          async function deleteMemory() {
+            if (!workspaceId || !detail || busyAction) return
+            let confirmed = false
+            try {
+              confirmed = window.confirm(t('confirmDelete'))
+            } catch {
+              confirmed = false
+            }
+            if (!confirmed) return
+            clearActionMessages()
+            setBusyAction('delete')
+            const deletedId = detail.id
+            try {
+              await requestJson('/memory/delete', {
+                method: 'POST',
+                body: { workspaceId, id: deletedId, state: 'any' },
+              })
+              setSelected(previous => {
+                const next = new Set(previous)
+                next.delete(deletedId)
+                return next
+              })
+              closeEditor()
+              setActionNotice(t('memoryDeleted'))
+              await refreshMemoryData()
+            } catch (caught) {
+              setActionError(caught?.message || String(caught))
+            } finally {
+              setBusyAction('')
+            }
+          }
+
+          async function archiveMemory() {
+            if (!workspaceId || !detail || busyAction) return
+            clearActionMessages()
+            setBusyAction('archive')
+            try {
+              const data = await requestJson('/memory/archive', {
+                method: 'POST',
+                body: { workspaceId, id: detail.id },
+              })
+              setDetail(data.memory)
+              setDraft(draftFromMemory(data.memory))
+              setActionNotice(t('memoryArchived'))
+              await refreshMemoryData()
+            } catch (caught) {
+              setActionError(caught?.message || String(caught))
+            } finally {
+              setBusyAction('')
+            }
+          }
+
+          async function restoreMemory() {
+            if (!workspaceId || !detail || busyAction) return
+            clearActionMessages()
+            setBusyAction('restore')
+            try {
+              const data = await requestJson('/memory/restore', {
+                method: 'POST',
+                body: { workspaceId, id: detail.id },
+              })
+              setDetail(data.memory)
+              setDraft(draftFromMemory(data.memory))
+              setActionNotice(t('memoryRestored') + evictSuffix(data.archivedIds))
+              await refreshMemoryData()
+            } catch (caught) {
+              setActionError(caught?.message || String(caught))
+            } finally {
+              setBusyAction('')
+            }
+          }
+
+          function toggleSelected(id) {
+            setSelected(previous => {
+              const next = new Set(previous)
+              if (next.has(id)) next.delete(id)
+              else next.add(id)
+              return next
+            })
+          }
+
+          function toggleSelectAll() {
+            const ids = listMemories.map(memory => memory.id)
+            setSelected(previous => {
+              const allSelected = ids.length > 0 && ids.every(id => previous.has(id))
+              const next = new Set(previous)
+              if (allSelected) for (const id of ids) next.delete(id)
+              else for (const id of ids) next.add(id)
+              return next
+            })
+          }
+
+          function applySearch() {
+            setQuery(queryInput.trim())
+            setRequestTick(value => value + 1)
+          }
+
+          function clearSearch() {
+            setQueryInput('')
+            setQuery('')
+            setRequestTick(value => value + 1)
+          }
+
+          async function exportSelected() {
+            if (!workspaceId || selected.size === 0 || busyAction) return
+            clearActionMessages()
+            setBusyAction('export')
+            try {
+              const data = await requestJson('/export', {
+                method: 'POST',
+                body: {
+                  workspaceId,
+                  ids: [...selected],
+                  path: exportPath.trim() || undefined,
+                },
+              })
+              setActionNotice(tf('exportedNotice', { count: data.count, path: data.path }))
+            } catch (caught) {
+              setActionError(caught?.message || String(caught))
+            } finally {
+              setBusyAction('')
+            }
+          }
+
+          async function onImportFileChange(event) {
+            const file = event.target.files && event.target.files[0]
+            clearActionMessages()
+            if (!file) {
+              setImportFile(null)
+              return
+            }
+            if (file.size > MAX_IMPORT_BYTES) {
+              setImportFile(null)
+              setActionError(t('errFileTooBig'))
+              try { event.target.value = '' } catch {}
+              return
+            }
+            try {
+              const text = await readFileText(file)
+              setImportFile({ name: file.name, size: file.size, text })
+            } catch {
+              setImportFile(null)
+              setActionError(t('importFileReadFailed'))
+              try { event.target.value = '' } catch {}
+            }
+          }
+
+          async function importMemories() {
+            if (!workspaceId || busyAction) return
+            clearActionMessages()
+            if (!importFile) {
+              setActionError(t('noFileSelected'))
+              return
+            }
+            setBusyAction('import')
+            try {
+              const data = await requestJson('/import', {
+                method: 'POST',
+                body: {
+                  workspaceId,
+                  bundleText: importFile.text,
+                  conflict: importConflict,
+                },
+              })
+              setActionNotice(tf('importNotice', {
+                imported: data.imported || 0,
+                updated: data.updated || 0,
+                skipped: data.skipped || 0,
+                archived: data.archived || 0,
+              }))
+              setImportFile(null)
+              try { if (fileInputRef.current) fileInputRef.current.value = '' } catch {}
+              await refreshMemoryData()
+            } catch (caught) {
+              setActionError(caught?.message || String(caught))
+            } finally {
+              setBusyAction('')
             }
           }
 
           const s = styles
+          const settingsReady = snapshot.status === 'ready'
+          const settingsDisabled = saving || !settingsReady || snapshot.writable === false
+          const embeddingsChosen = settings.embeddingProvider === 'openai-compatible'
+
+          function typeLabel(type) {
+            if (type === 'reference') return t('typeReference')
+            if (type === 'feedback') return t('typeFeedback')
+            return t('typeProject')
+          }
+
+          function workspaceLabel(item) {
+            const name = item.title || item.path || item.id
+            return item.title && item.path ? `${name} — ${item.path}` : name
+          }
+
+          function renderEditor() {
+            if (detailLoading) return h('div', { style: s.note }, t('detailLoading'))
+            if (!isNew && !detail) return h('div', { style: s.note }, t('editorEmpty'))
+            const archived = !isNew && detail && detail.state === 'archived'
+            const disabled = busyAction !== ''
+            const busyLabel = key => (busyAction ? t('working') : t(key))
+            return h('div', { style: s.columnWide },
+              h('div', { style: s.listHeader },
+                h('h4', { style: s.subheading }, isNew ? t('detailHeadingNew') : t('detailHeading')),
+                !isNew && detail && h('span', { style: { ...s.badge, ...(archived ? {} : {}) } }, typeLabel(detail.type)),
+              ),
+              h('label', { style: s.field },
+                h('span', { style: s.labelText }, t('titleField')),
+                h('input', {
+                  type: 'text',
+                  value: draft.title,
+                  disabled,
+                  onChange: event => setDraftField('title', event.target.value),
+                  style: s.input,
+                }),
+              ),
+              h('label', { style: s.field },
+                h('span', { style: s.labelText }, t('descriptionField')),
+                h('input', {
+                  type: 'text',
+                  value: draft.description,
+                  disabled,
+                  onChange: event => setDraftField('description', event.target.value),
+                  style: s.input,
+                }),
+              ),
+              h('div', { style: s.hint }, t('descriptionHint')),
+              h('div', { style: s.row },
+                h('label', { style: s.field },
+                  h('span', { style: s.labelText }, t('typeField')),
+                  h('select', {
+                    value: draft.type,
+                    disabled,
+                    onChange: event => setDraftField('type', event.target.value),
+                    style: s.input,
+                  },
+                    MEMORY_TYPES.map(type => h('option', { key: type, value: type }, typeLabel(type))),
+                  ),
+                ),
+                h('label', { style: s.field },
+                  h('span', { style: s.labelText }, t('tagsField')),
+                  h('input', {
+                    type: 'text',
+                    value: draft.tags,
+                    disabled,
+                    onChange: event => setDraftField('tags', event.target.value),
+                    style: s.input,
+                  }),
+                ),
+              ),
+              h('div', { style: s.hint }, t('tagsHint')),
+              h('label', { style: s.field },
+                h('span', { style: s.labelText }, t('contentField')),
+                h('textarea', {
+                  rows: 12,
+                  value: draft.content,
+                  disabled,
+                  onChange: event => setDraftField('content', event.target.value),
+                  style: s.textarea,
+                }),
+              ),
+              h('div', { style: s.hint }, t('contentHint')),
+              h('label', { style: s.checkRow },
+                h('input', {
+                  type: 'checkbox',
+                  checked: Boolean(draft.pinned),
+                  disabled,
+                  onChange: event => setDraftField('pinned', event.target.checked),
+                }),
+                h('span', {}, t('pinnedField')),
+              ),
+              h('div', { style: s.hint }, t('pinnedHint')),
+              archived && h('div', { style: s.warn }, t('editArchivedNote')),
+              h('div', { style: s.actions },
+                h('button', {
+                  type: 'button',
+                  style: { ...s.button, opacity: disabled ? 0.55 : 1 },
+                  disabled,
+                  onClick: saveMemory,
+                }, busyAction === 'save' ? t('saving') : t('saveMemory')),
+                !isNew && detail && (archived
+                  ? h('button', {
+                    type: 'button',
+                    style: { ...s.button, opacity: disabled ? 0.55 : 1 },
+                    disabled,
+                    onClick: restoreMemory,
+                  }, busyLabel('restoreMemory'))
+                  : h('button', {
+                    type: 'button',
+                    style: { ...s.button, opacity: disabled ? 0.55 : 1 },
+                    disabled,
+                    onClick: archiveMemory,
+                  }, busyLabel('archiveMemory'))),
+                !isNew && detail && h('button', {
+                  type: 'button',
+                  style: { ...s.button, ...s.danger, opacity: disabled ? 0.55 : 1 },
+                  disabled,
+                  onClick: deleteMemory,
+                }, busyLabel('deleteMemory')),
+              ),
+            )
+          }
+
+          function renderMemoryBrowser() {
+            const allSelected = listMemories.length > 0 && listMemories.every(memory => selected.has(memory.id))
+            const listHeading = h('div', { style: s.listHeader },
+              h('h4', { style: s.subheading }, tf('listHeading', { total: listLoaded ? listInfo.total : 0 })),
+              h('span', { style: s.hint }, tf('selectedCount', { count: selected.size })),
+            )
+            let listBody
+            if (!workspaceId) {
+              listBody = h('div', { style: s.note }, workspaces.length === 0 ? t('noWorkspaces') : t('selectWorkspace'))
+            } else if (listLoading && !listLoaded) {
+              listBody = h('div', { style: s.note }, t('listLoading'))
+            } else if (listError) {
+              listBody = h('div', { style: s.error }, listError)
+            } else if (listLoading) {
+              listBody = h('div', { style: s.note }, t('listLoading'))
+            } else if (listMemories.length === 0) {
+              listBody = h('div', { style: s.note }, query ? t('listNoResult') : t('listEmpty'))
+            } else {
+              listBody = h('div', null,
+                h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 12.5 } },
+                  h('input', {
+                    type: 'checkbox',
+                    checked: allSelected,
+                    disabled: busyAction !== '',
+                    onChange: toggleSelectAll,
+                  }),
+                  h('span', {}, t('selectAll')),
+                ),
+                listMemories.map(memory => {
+                  const active = !isNew && detail && detail.id === memory.id
+                  return h('div', { key: memory.id, style: { ...s.item, ...(active ? s.itemActive : {}) } },
+                    h('input', {
+                      type: 'checkbox',
+                      checked: selected.has(memory.id),
+                      disabled: busyAction !== '',
+                      'aria-label': memory.title,
+                      onChange: () => toggleSelected(memory.id),
+                      style: { marginTop: 2 },
+                    }),
+                    h('button', {
+                      type: 'button',
+                      style: s.itemMain,
+                      onClick: () => openMemory(memory.id),
+                    },
+                      h('div', { style: s.itemTitleRow },
+                        h('span', { style: s.itemTitle }, memory.title),
+                        memory.pinned === true && h('span', { style: s.badge }, t('pinnedBadge')),
+                        memory.state === 'archived' && h('span', { style: s.badge }, t('archivedBadge')),
+                        h('span', { style: s.badge }, typeLabel(memory.type)),
+                      ),
+                      h('div', { style: s.itemDesc }, memory.snippet || memory.description || ''),
+                      h('div', { style: s.metaLine }, formatTime(memory.updatedAt)),
+                    ),
+                  )
+                }),
+              )
+            }
+
+            return h('div', { style: s.card },
+              h('h3', { style: s.heading }, t('memoryHeading')),
+              h('p', { style: s.hint }, t('memoryNote')),
+              wsError && h('div', { style: s.error }, wsError),
+              h('div', { style: s.row },
+                h('label', { style: s.field },
+                  h('span', { style: s.labelText }, t('workspacesLabel')),
+                  workspaces.length === 0
+                    ? h('div', { style: s.hint }, wsLoading ? t('loadingWorkspaces') : t('noWorkspaces'))
+                    : h('select', {
+                      value: workspaceId,
+                      disabled: wsLoading || busyAction !== '',
+                      onChange: event => setWorkspaceId(event.target.value),
+                      style: s.input,
+                    }, workspaces.map(item => h('option', { key: item.id, value: item.id }, workspaceLabel(item)))),
+                ),
+                h('button', {
+                  type: 'button',
+                  style: { ...s.button, opacity: wsLoading ? 0.55 : 1 },
+                  disabled: wsLoading,
+                  onClick: () => { void loadWorkspaces(workspaceId || undefined) },
+                }, t('refresh')),
+              ),
+              workspace && h('div', { style: s.metaLine },
+                h('span', {}, tf('wsCounts', {
+                  active: workspace.activeCount,
+                  max: workspace.maxActiveMemories,
+                  archived: workspace.archivedCount,
+                  pinned: workspace.pinnedCount,
+                })),
+                workspace.detached === true && h('span', { style: s.badge }, t('detachedBadge')),
+              ),
+              workspace && h('div', { style: s.hint },
+                embeddingReady
+                  ? tf('wsEmbeddingReady', { model: apiMeta.embedding.model || apiMeta.embedding.provider })
+                  : t('wsEmbeddingDisabled')),
+              workspace && h('div', { style: s.row },
+                h('label', { style: s.field },
+                  h('span', { style: s.labelText }, t('stateLabel')),
+                  h('select', {
+                    value: stateFilter,
+                    disabled: busyAction !== '',
+                    onChange: event => setStateFilter(event.target.value),
+                    style: s.input,
+                  },
+                    h('option', { value: 'all' }, t('stateAll')),
+                    h('option', { value: 'active' }, t('stateActive')),
+                    h('option', { value: 'archived' }, t('stateArchived')),
+                  ),
+                ),
+                h('label', { style: s.field },
+                  h('span', { style: s.labelText }, t('typeLabel')),
+                  h('select', {
+                    value: typeFilter,
+                    disabled: busyAction !== '',
+                    onChange: event => setTypeFilter(event.target.value),
+                    style: s.input,
+                  },
+                    h('option', { value: 'all' }, t('typeAll')),
+                    MEMORY_TYPES.map(type => h('option', { key: type, value: type }, typeLabel(type))),
+                  ),
+                ),
+              ),
+              workspace && h('form', {
+                style: s.searchForm,
+                onSubmit: event => { event.preventDefault(); applySearch() },
+              },
+                h('input', {
+                  type: 'search',
+                  value: queryInput,
+                  placeholder: t('searchPlaceholder'),
+                  disabled: busyAction !== '',
+                  onChange: event => setQueryInput(event.target.value),
+                  style: { ...s.input, flex: '1 1 180px', width: 'auto' },
+                }),
+                h('button', {
+                  type: 'submit',
+                  style: { ...s.button, opacity: busyAction !== '' ? 0.55 : 1 },
+                  disabled: busyAction !== '',
+                }, t('searchButton')),
+                (query || queryInput) && h('button', {
+                  type: 'button',
+                  style: s.button,
+                  disabled: busyAction !== '',
+                  onClick: clearSearch,
+                }, t('clearSearch')),
+              ),
+              workspace && h('label', { style: { ...s.checkRow, opacity: embeddingReady ? 1 : 0.6 } },
+                h('input', {
+                  type: 'checkbox',
+                  checked: semantic && embeddingReady,
+                  disabled: !embeddingReady || busyAction !== '',
+                  onChange: event => setSemantic(event.target.checked),
+                }),
+                h('span', {}, t('semanticToggle')),
+              ),
+              workspace && h('div', { style: s.split },
+                h('div', { style: s.column },
+                  listHeading,
+                  listBody,
+                ),
+                renderEditor(),
+              ),
+            )
+          }
+
+          function renderTransfer() {
+            const disabled = !workspace || busyAction !== ''
+            const defaultPath = workspace && workspace.defaultExportPath ? workspace.defaultExportPath : ''
+            return h('div', { style: s.card },
+              h('h3', { style: s.heading }, t('transferHeading')),
+              h('p', { style: s.hint }, t('transferNote')),
+              h('h4', { style: { ...s.subheading, marginTop: 14 } }, t('exportTitle')),
+              h('label', { style: s.field },
+                h('span', { style: s.labelText }, t('exportPathLabel')),
+                h('input', {
+                  type: 'text',
+                  value: exportPath,
+                  placeholder: defaultPath ? tf('exportPathPlaceholder', { path: defaultPath }) : '',
+                  disabled,
+                  onChange: event => setExportPath(event.target.value),
+                  style: s.input,
+                }),
+              ),
+              h('div', { style: s.hint }, t('exportPathHint')),
+              h('div', { style: s.actions },
+                h('button', {
+                  type: 'button',
+                  style: { ...s.button, opacity: disabled || selected.size === 0 ? 0.55 : 1 },
+                  disabled: disabled || selected.size === 0,
+                  onClick: exportSelected,
+                }, busyAction === 'export' ? t('exporting') : tf('exportSelected', { count: selected.size })),
+              ),
+              h('h4', { style: { ...s.subheading, marginTop: 20 } }, t('importTitle')),
+              h('p', { style: s.hint }, t('importNote')),
+              h('label', { style: s.field },
+                h('span', { style: s.labelText }, t('importFileLabel')),
+                h('input', {
+                  ref: fileInputRef,
+                  type: 'file',
+                  accept: '.json,application/json',
+                  disabled,
+                  onChange: onImportFileChange,
+                  style: { ...s.input, padding: 5 },
+                }),
+              ),
+              h('div', { style: s.hint }, importFile
+                ? `${importFile.name} (${formatBytes(importFile.size)})`
+                : t('importFileNote')),
+              h('label', { style: s.field },
+                h('span', { style: s.labelText }, t('conflictLabel')),
+                h('select', {
+                  value: importConflict,
+                  disabled,
+                  onChange: event => setImportConflict(event.target.value),
+                  style: s.input,
+                },
+                  h('option', { value: 'skip' }, t('conflictSkip')),
+                  h('option', { value: 'overwrite' }, t('conflictOverwrite')),
+                ),
+              ),
+              h('div', { style: s.actions },
+                h('button', {
+                  type: 'button',
+                  style: { ...s.button, opacity: disabled || !importFile ? 0.55 : 1 },
+                  disabled: disabled || !importFile,
+                  onClick: importMemories,
+                }, busyAction === 'import' ? t('importing') : t('importButton')),
+              ),
+            )
+          }
 
           return h('div', { style: s.page },
             h('h2', { style: s.title }, t('title')),
@@ -113,7 +1261,7 @@ window.__ModuleLoader__.load({
             h('div', { style: s.note }, t('localNote')),
             h('div', { style: s.note }, t('boundaryNote')),
 
-            snapshot.status === 'loading' && h('div', { style: s.note }, t('loading')),
+            snapshot.status === 'loading' && h('div', { style: s.note }, t('loadingSettings')),
             snapshot.status === 'unavailable' && h('div', { style: s.warn }, t('unavailable')),
             snapshot.status === 'ready' && snapshot.writable === false && h('div', { style: s.warn }, t('readOnly')),
 
@@ -123,24 +1271,142 @@ window.__ModuleLoader__.load({
               h('label', { style: s.checkRow },
                 h('input', {
                   type: 'checkbox',
-                  checked: autoSummarize,
-                  disabled,
-                  onChange: event => setAutoSummarize(event.target.checked),
+                  checked: Boolean(settings.autoSummarize),
+                  disabled: settingsDisabled,
+                  onChange: event => setSettings(previous => ({ ...previous, autoSummarize: event.target.checked })),
                 }),
                 h('span', {}, t('autoLabel')),
               ),
               h('div', { style: s.hint }, t('autoHint')),
+
+              h('h3', { style: { ...s.heading, marginTop: 20 } }, t('capacityHeading')),
+              h('p', { style: s.hint }, t('capacityHint')),
+              h('label', { style: s.field },
+                h('span', { style: s.labelText }, t('capacityLabel')),
+                h('input', {
+                  type: 'number',
+                  min: 1,
+                  max: 5000,
+                  step: 1,
+                  value: settings.maxActiveMemories,
+                  disabled: settingsDisabled,
+                  onChange: event => setSettings(previous => ({ ...previous, maxActiveMemories: event.target.value })),
+                  style: { ...s.input, maxWidth: 200 },
+                }),
+              ),
+
+              h('h3', { style: { ...s.heading, marginTop: 20 } }, t('embeddingHeading')),
+              h('p', { style: s.hint }, t('embeddingNote')),
+              h('div', { style: s.row },
+                h('label', { style: s.field },
+                  h('span', { style: s.labelText }, t('embProviderLabel')),
+                  h('select', {
+                    value: settings.embeddingProvider,
+                    disabled: settingsDisabled,
+                    onChange: event => setSettings(previous => ({ ...previous, embeddingProvider: event.target.value })),
+                    style: s.input,
+                  },
+                    h('option', { value: 'none' }, t('embProviderNone')),
+                    h('option', { value: 'openai-compatible' }, t('embProviderOpenAI')),
+                  ),
+                ),
+              ),
+              embeddingsChosen && h(React.Fragment, null,
+                h('div', { style: s.row },
+                  h('label', { style: s.field },
+                    h('span', { style: s.labelText }, t('embBaseUrlLabel')),
+                    h('input', {
+                      type: 'text',
+                      value: settings.embeddingBaseUrl,
+                      placeholder: 'https://api.openai.com/v1',
+                      disabled: settingsDisabled,
+                      onChange: event => setSettings(previous => ({ ...previous, embeddingBaseUrl: event.target.value })),
+                      style: s.input,
+                    }),
+                  ),
+                  h('label', { style: s.field },
+                    h('span', { style: s.labelText }, t('embModelLabel')),
+                    h('input', {
+                      type: 'text',
+                      value: settings.embeddingModel,
+                      placeholder: 'text-embedding-3-small',
+                      disabled: settingsDisabled,
+                      onChange: event => setSettings(previous => ({ ...previous, embeddingModel: event.target.value })),
+                      style: s.input,
+                    }),
+                  ),
+                ),
+                h('div', { style: s.hint }, tf('embBaseUrlHint', {
+                  baseUrl: String(settings.embeddingBaseUrl || '').trim().replace(/\/+$/, '') || 'https://api.openai.com/v1',
+                })),
+                h('div', { style: s.hint }, t('embModelHint')),
+                h('div', { style: s.row },
+                  h('label', { style: s.field },
+                    h('span', { style: s.labelText }, t('embTimeoutLabel')),
+                    h('input', {
+                      type: 'number',
+                      min: 1000,
+                      max: 120000,
+                      step: 1000,
+                      value: settings.embeddingTimeoutMs,
+                      disabled: settingsDisabled,
+                      onChange: event => setSettings(previous => ({ ...previous, embeddingTimeoutMs: event.target.value })),
+                      style: { ...s.input, maxWidth: 200 },
+                    }),
+                  ),
+                  h('label', { style: s.field },
+                    h('span', { style: s.labelText }, t('embKeyLabel')),
+                    h('input', {
+                      type: 'password',
+                      value: apiKey,
+                      autoComplete: 'off',
+                      placeholder: apiKeyConfigured ? t('embKeyPlaceholderConfigured') : t('embKeyPlaceholderNew'),
+                      disabled: settingsDisabled,
+                      onChange: event => {
+                        setApiKey(event.target.value)
+                        if (event.target.value) setClearApiKey(false)
+                      },
+                      style: s.input,
+                    }),
+                  ),
+                ),
+                h('div', { style: s.hint }, t('embTimeoutHint')),
+                h('div', { style: s.hint }, t('embKeyHint')),
+                apiKeyConfigured && h('label', { style: s.checkRow },
+                  h('input', {
+                    type: 'checkbox',
+                    checked: clearApiKey,
+                    disabled: settingsDisabled,
+                    onChange: event => {
+                      const checked = event.target.checked
+                      setClearApiKey(checked)
+                      if (checked) setApiKey('')
+                    },
+                  }),
+                  h('span', {}, t('embClearKey')),
+                ),
+              ),
+
               h('div', { style: s.actions },
                 h('button', {
                   type: 'button',
-                  style: { ...s.button, opacity: disabled ? 0.55 : 1 },
-                  disabled,
+                  style: { ...s.button, opacity: settingsDisabled ? 0.55 : 1 },
+                  disabled: settingsDisabled,
                   onClick: saveSettings,
-                }, busy ? '…' : t('save')),
+                }, saving ? '…' : t('save')),
               ),
             ),
+            (settingsNotice || settingsError) && h('div', {
+              role: 'status',
+              style: settingsError ? s.error : s.notice,
+            }, settingsError || settingsNotice),
 
-            (notice || error) && h('div', { style: error ? s.error : s.notice, role: 'status' }, error || notice),
+            renderMemoryBrowser(),
+            (actionNotice || actionError) && h('div', {
+              role: 'status',
+              style: actionError ? { ...s.error, marginTop: 4, padding: '8px 4px' } : { ...s.notice, marginTop: 4, padding: '8px 4px' },
+            }, actionError || actionNotice),
+            renderTransfer(),
           )
         }
 

@@ -1,6 +1,6 @@
 {
   "name": "@rgdsgz/dsh-memory",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "description": "Local, workspace-scoped persistent memory for DeepSeek Harness Desktop.",
   "license": "Apache-2.0",
   "author": "rgdsgz",
@@ -45,7 +45,7 @@
     "NOTICE"
   ],
   "engines": {
-    "dsh": ">=0.3.0-rc.5 <0.4.0"
+    "dsh": ">=0.3.0-rc.5 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0"
   },
   "dsh": {
     "bundle": {

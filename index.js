@@ -2,12 +2,13 @@ import z from '@deepseek-ai/schemastery'
 
 import { resolveEligibleWorkspace } from './lib/context.js'
 import { PROMPT_CONTEXT_NAME, PROMPT_CONTEXT_ORDER, renderMemoryContext } from './lib/prompt.js'
-import { MemoryStore, defaultDataDir } from './lib/store.js'
+import { DEFAULT_MAX_ACTIVE_MEMORIES, MemoryStore, defaultDataDir } from './lib/store.js'
 import { summarizeSession } from './lib/summarizer.js'
 import { createMemoryTools } from './lib/tools.js'
+import { registerMemoryRoutes } from './lib/web.js'
 
 export const name = 'dsh-memory'
-export const inject = ['tools', 'systemPrompt', 'workspaceRegistry', 'llm']
+export const inject = ['tools', 'systemPrompt', 'workspaceRegistry', 'llm', 'webServer']
 
 export const SUMMARY_DEBOUNCE_MS = 1200
 
@@ -15,6 +16,37 @@ export const Config = z.object({
   autoSummarize: z.boolean()
     .default(true)
     .description('Summarize new conversation into workspace memory after turns using the current session model.')
+    .volatile(),
+  maxActiveMemories: z.number()
+    .min(1)
+    .max(5000)
+    .step(1)
+    .default(DEFAULT_MAX_ACTIVE_MEMORIES)
+    .description('Maximum number of active (unarchived) memories per workspace. When the tier is full, the least-recently-updated unpinned memory is moved to the archive; pinned memories are never archived automatically.')
+    .volatile(),
+  embeddingProvider: z.union(['none', 'openai-compatible'])
+    .default('none')
+    .description('Optional semantic-search embedding provider. "none" disables semantic search; keyword search keeps working.')
+    .volatile(),
+  embeddingBaseUrl: z.string()
+    .default('')
+    .description('OpenAI-compatible embeddings endpoint base URL (for example https://api.openai.com/v1). Requests go to {baseUrl}/embeddings.')
+    .volatile(),
+  embeddingModel: z.string()
+    .default('')
+    .description('Embedding model id (for example text-embedding-3-small).')
+    .volatile(),
+  embeddingApiKey: z.string()
+    .role('secret')
+    .default('')
+    .description('API key for the embedding provider. Stored in the DSH profile configuration and never shown back in the settings UI.')
+    .volatile(),
+  embeddingTimeoutMs: z.number()
+    .min(1000)
+    .max(120000)
+    .step(1000)
+    .default(20000)
+    .description('Embedding request timeout in milliseconds.')
     .volatile(),
 })
 
@@ -42,16 +74,38 @@ function currentModelSelection(agent) {
   }
 }
 
+/**
+ * Snapshot the current values of the plugin configuration. Volatile schema
+ * fields expose `.get()`; plain objects (tests and older profiles) are read
+ * directly. Tool calls, automatic summaries and the settings API all take a
+ * fresh snapshot so a change applies without reloading the plugin.
+ */
+export function readMemoryConfig(config = {}) {
+  const maxActive = Number(readConfig(config, 'maxActiveMemories'))
+  return {
+    autoSummarize: readConfig(config, 'autoSummarize') !== false,
+    maxActiveMemories: Number.isFinite(maxActive) && maxActive >= 1
+      ? Math.trunc(maxActive)
+      : DEFAULT_MAX_ACTIVE_MEMORIES,
+    embeddingProvider: readConfig(config, 'embeddingProvider') ?? 'none',
+    embeddingBaseUrl: readConfig(config, 'embeddingBaseUrl') ?? '',
+    embeddingModel: readConfig(config, 'embeddingModel') ?? '',
+    embeddingApiKey: readConfig(config, 'embeddingApiKey') ?? '',
+    embeddingTimeoutMs: readConfig(config, 'embeddingTimeoutMs') ?? 20000,
+  }
+}
+
 export function apply(ctx, config = {}) {
   const store = new MemoryStore({ rootDir: defaultDataDir(process.env) })
   const workspaceRegistry = ctx.workspaceRegistry
+  const getConfig = () => readMemoryConfig(config)
 
   // First load creates the installation boundary. The file is never reset on
   // later loads, so a DSH restart does not make older sessions eligible.
   store.ensureState()
 
   ctx.effect(() => {
-    const disposers = createMemoryTools({ store, workspaceRegistry }).map(tool => ctx.tools.register(tool))
+    const disposers = createMemoryTools({ store, workspaceRegistry, getConfig }).map(tool => ctx.tools.register(tool))
     return () => {
       for (const dispose of disposers) {
         try {
@@ -59,6 +113,19 @@ export function apply(ctx, config = {}) {
         } catch {
           // One failed disposer must not keep the other tools registered.
         }
+      }
+    }
+  })
+
+  // The settings page talks to the plugin through authenticated Host routes.
+  // Passing live configuration keeps capacity and embedding settings current.
+  ctx.effect(() => {
+    const dispose = registerMemoryRoutes(ctx.webServer, { store, workspaceRegistry, getConfig })
+    return () => {
+      try {
+        dispose?.()
+      } catch {
+        // The web server may already be tearing down.
       }
     }
   })
@@ -118,6 +185,7 @@ export function apply(ctx, config = {}) {
 
       await serializeWorkspace(resolved.workspace.id, async () => {
         const cursor = store.getSessionCursor(session.id)
+        const current = getConfig()
         await summarizeSession({
           store,
           workspace: resolved.workspace,
@@ -125,6 +193,7 @@ export function apply(ctx, config = {}) {
           cursor,
           llm: ctx.llm,
           modelSelection,
+          maxActiveMemories: current.maxActiveMemories,
         })
       })
     } catch (error) {

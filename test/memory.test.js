@@ -414,12 +414,15 @@ test('a short explicit remember request bypasses the summary threshold', async (
   assert.equal(store.listMemories(workspace.id).length, 1)
 })
 
-test('plugin config only exposes the autoSummarize switch', () => {
+test('plugin config keeps session-model summaries with no custom chat endpoint', () => {
   const config = PluginConfig({})
   assert.equal(config.autoSummarize.get(), true)
   assert.equal('summarySource' in config, false)
   assert.equal('baseUrl' in config, false)
   assert.equal('model' in config, false)
+  assert.equal('embeddingBaseUrl' in config, true)
+  assert.equal(config.embeddingProvider.get(), 'none')
+  assert.equal(config.maxActiveMemories.get(), 200)
 })
 
 test('summarizeSession asks the session LLM by default and advances the cursor after saving', async (t) => {
