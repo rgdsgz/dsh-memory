@@ -17,10 +17,12 @@ manage memories and copy selected memories to another machine.
 - Memory is stored only under `$DSH_HOME/storages/dsh-memory`, plus files the
   user explicitly chooses as export destinations. The plugin never reads
   `~/.claude`, `~/.codex`, or any other agent's files.
-- Network access happens only in two opt-in places: automatic summaries call
-  the current session's model through DSH, and — when the user configures an
-  OpenAI-compatible embeddings endpoint — search sends memory text and the
-  query to that endpoint to obtain vectors.
+- Network access happens only in opt-in places: automatic summaries call the
+  current session's model through DSH; when the user enables `session-model`
+  semantic search, `memory_search` sends the query and bounded active-memory
+  excerpts to that same session model; and when the user configures
+  `custom-api`, search sends memory text and the query to the chosen
+  OpenAI-compatible embeddings endpoint to obtain vectors.
 
 ## Storage layout
 
@@ -34,7 +36,7 @@ storages/dsh-memory/
       MEMORY.md                       generated active index injected into the prompt
       <id>.md                         one active Markdown memory note per file
     archive/
-      <id>.md                         archived memories (still searchable)
+      <id>.md                         archived memories (user-managed in Settings only)
     index/
       entries.json                    generated metadata index
       embeddings.json                 optional vector cache keyed by content hash
@@ -61,9 +63,13 @@ Every workspace has an **active** tier (`memory/`, default limit 200, range
   before touching any file with `CAPACITY_REACHED`; no partial archive is left
   behind.
 - `MEMORY.md` lists active memories only, so the injected prompt stays bounded
-  (~6000 characters). Archived memories remain reachable through
-  `memory_search` and `memory_read`; saving an archived id (or clicking
-  Restore in the UI) promotes it back to active while respecting capacity.
+  (~6000 characters). **Archived and deleted memories are invisible to the
+  assistant**: `memory_search`, `memory_read`, `memory_list`, `memory_save`,
+  prompt injection, semantic candidates and automatic summaries all operate on
+  active memories only. Passing an archived id to `memory_read` or
+  `memory_save` is rejected, and a new memory with an archived memory's title
+  is rejected. Only the user can restore an archived memory by clicking
+  Restore (or saving edits to it) in the settings page, which respects capacity.
 - Raising or lowering the limit does not retroactively archive existing
   memories; it applies to the next write, restore, or import.
 - The archive is never pruned automatically. Disk usage therefore grows over
@@ -79,7 +85,7 @@ or API, even if custom embedding settings are already filled in. When enabled,
 - `session-model` (default source): every `memory_search` reads the live model
   selection from `agent.model.current()` and calls it through DSH's `ctx.llm`
   service. A model switch inside the same session therefore applies to the very
-  next search without saving settings again. Up to 40 candidate memories are
+  next search without saving settings again. Up to 40 **active** candidate memories are
   sent (keyword hits first, then recent ones), with at most 18000 characters of
   candidate text and 700 characters per memory. The query and excerpts (title,
   type, tags, description, content) are sent as data; the system prompt
@@ -115,13 +121,16 @@ configuration (sensitive field, never echoed back by the settings API).
 
 - `memory_search` — local keyword search by default; when semantic search is
   explicitly enabled, uses either live session-model reranking or the configured
-  embeddings endpoint; searches active and archived memories (optional `state`
-  and `type` filters).
-- `memory_read` — read one memory by id (active first, then archived).
-- `memory_list` — list memories, newest first; `state` = `active` (default) /
-  `archived` / `all`.
-- `memory_save` — add a memory, or pass an existing id to replace it (an
-  archived id is restored to active). Supports `pinned`. Capacity rules apply.
+  embeddings endpoint; searches **active** memories only (optional `type`
+  filter). Archived and deleted memories are never returned.
+- `memory_read` — read one **active** memory by id; an archived/deleted id is
+  rejected with a hint to restore it in Settings.
+- `memory_list` — list **active** memory titles, newest first; optional `limit`
+  and `type`. Archived/deleted memories are never listed and there is no
+  `state` parameter.
+- `memory_save` — add an active memory, or pass an existing active id to replace
+  it. An archived id cannot be read, updated or restored; an archived memory's
+  title cannot be reused for a new memory. Supports `pinned`. Capacity rules apply.
 
 The compact `MEMORY.md` index is injected as dynamic system-prompt context for
 eligible sessions. Full memory files are read on demand.
@@ -175,6 +184,15 @@ calls only the configured embeddings endpoint.
 Same-workspace summary jobs are queued; a summary that exceeds capacity may
 archive the oldest unpinned memories, which the UI reports when actions are
 initiated from the page.
+
+Automatic summaries skip turns that called `memory_save` (including
+`memory_save_*`), turns whose tool calls are exclusively `memory_*` lookups, and
+turns whose direct user messages are all recall questions. Those turns advance
+the session cursor without invoking the summary model. Mixed work turns are
+summarized normally, but the summary prompt sees only active memories and
+forbids recovering archived/deleted content or copying the assistant's
+recollection; write-back skips unknown/archived/deleted ids and never revives
+an archived title.
 
 ## Install
 
@@ -230,9 +248,13 @@ produce and save a memory file, with the session cursor advancing only after
 the write.
 
 Version 0.2.0 added the memory browser, capacity/archive, semantic search and
-export/import. Version 0.3.0 adds the explicit default-off semantic switch, live
-session-model reranking and the selectable custom API source; these are covered
-by 30 automated tests in `test/memory.test.js` and `test/features.test.js`.
+export/import. Version 0.3.0 added the explicit default-off semantic switch, live
+session-model reranking and the selectable custom API source. Version 0.4.0
+hides archived/deleted memories from all assistant tools, prompts, semantic
+candidates and automatic summaries, and blocks automatic-summary recitation
+loops (manual-save turns, pure `memory_*` lookup turns, recall questions,
+archived/unknown ids and archived-title revival). These are covered by 35
+automated tests in `test/memory.test.js` and `test/features.test.js`.
 
 Validated against DSH Desktop `0.4.0-rc.1` on 2026-12-27 in an isolated
 `desktop` profile (separate DSH_HOME, real DSH Web shell): the Settings → 记忆

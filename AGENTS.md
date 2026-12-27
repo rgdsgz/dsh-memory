@@ -30,6 +30,18 @@ MCP or other agent integrations, importers, or compatibility layers.
   fall back to keyword results. In `custom-api` mode, only the configured
   OpenAI-compatible embeddings endpoint is called. Search/read/list/manual save
   never call a model while semantic search is off.
+- Archived and deleted memories are user-managed only. Assistant tools
+  (`memory_search`, `memory_read`, `memory_list`, `memory_save`), prompt
+  injection, semantic candidates, and automatic summaries may only see active
+  memories. An archived id cannot be read, updated, or restored by an assistant
+  tool; a title held by an archived memory cannot be recreated by an assistant
+  tool. Only the settings page may restore archived memories.
+- Automatic summaries must not feed recalled or archived facts back into memory:
+  skip turns that called `memory_save`, turns whose tools are exclusively
+  `memory_*` lookups, and turns whose direct user messages are recall questions.
+  Mixed work turns still summarize, but the summary prompt forbids copying the
+  assistant's recitation and unknown/archived ids are rejected; an archived
+  title is not revived by a duplicate-title merge.
 - Summaries only send new eligible session text (direct user messages and
   assistant text) to the session model through DSH. The cursor advances only
   after every memory write succeeds. Failed runs leave it unchanged.
@@ -47,7 +59,7 @@ MCP or other agent integrations, importers, or compatibility layers.
 - Runtime: DSH Desktop `0.4.0-rc.1` (`desktop` profile). DSH docs are at
   `F:\\DSH\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh\\docs\\`
   (readable with the `read` tool even though PowerShell cannot enter an asar).
-- No build step: ESM JavaScript. Run `npm test` (30 tests at v0.3.0) and
+- No build step: ESM JavaScript. Run `npm test` (35 tests at v0.4.0) and
   `node --check` for sync. Avoid new runtime dependencies; only
   `@deepseek-ai/schemastery` is used.
 - Source changes are not shipped until the bundle is reloaded in DSH

@@ -8,7 +8,7 @@ import { findWorkspaceForSession, resolveEligibleWorkspace, sessionCreatedAt } f
 import { MEMORY_INDEX, MemoryStore, defaultDataDir, normalizeMemoryId } from '../lib/store.js'
 import { renderMemoryContext } from '../lib/prompt.js'
 import { createMemoryTools } from '../lib/tools.js'
-import { clampTranscript, extractTranscript, hasExplicitRememberRequest } from '../lib/transcript.js'
+import { clampTranscript, extractTranscript, hasExplicitRememberRequest, summarySkipReason } from '../lib/transcript.js'
 import { Config as PluginConfig } from '../index.js'
 import {
   applySummaryItems,
@@ -158,6 +158,59 @@ test('memory tools use the same eligibility gate and return schema-shaped values
   assert.equal(updated.type, 'project')
 })
 
+test('assistant memory tools hide archived memories and refuse to read or restore them', async (t) => {
+  let clock = 10_000
+  const { store } = makeStore(t, () => clock)
+  store.ensureState()
+  const workspace = { id: 'ws-tools-archive', path: 'D:\\project', title: 'Project', sessionIds: ['new'] }
+  const registry = { list: () => [workspace] }
+  const fresh = { agent: { session: { id: 'new', header: { createdAt: 10_000 } }, model: { current: () => null } } }
+  const tools = Object.fromEntries(
+    createMemoryTools({ store, workspaceRegistry: registry }).map(tool => [tool.name, tool]),
+  )
+  clock += 1000
+  const active = store.createMemory(workspace.id, {
+    title: 'Active deployment rule',
+    content: 'sharedphrase applies to active work.',
+  })
+  clock += 1000
+  const old = store.createMemory(workspace.id, {
+    title: 'Archived reply convention',
+    content: 'sharedphrase old reply rule that must stay hidden.',
+  })
+  store.archiveMemory(workspace.id, old.id)
+
+  const search = await tools.memory_search.execute({ query: 'sharedphrase' }, fresh)
+  assert.deepEqual(search.matches.map(match => match.id), [active.id])
+  assert.equal(search.matches.every(match => match.state === 'active'), true)
+  assert.doesNotMatch(tools.memory_search.output.render({}, search)[0].text, /archived|Archived/)
+
+  const list = await tools.memory_list.execute({}, fresh)
+  assert.deepEqual(list.memories.map(memory => memory.id), [active.id])
+  await assert.rejects(
+    () => tools.memory_list.execute({ state: 'all' }, fresh),
+    /Archived memories are only available in DSH Settings/,
+  )
+  await assert.rejects(
+    () => tools.memory_list.execute({ state: 'archived' }, fresh),
+    /Archived memories are only available in DSH Settings/,
+  )
+  await assert.rejects(() => tools.memory_read.execute({ id: old.id }, fresh), /is archived and cannot be read/)
+  await assert.rejects(
+    () => tools.memory_save.execute({ id: old.id, title: 'Archived reply convention', content: 'restore attempt' }, fresh),
+    /cannot update or restore archived memories/,
+  )
+  await assert.rejects(
+    () => tools.memory_save.execute({ title: 'Archived reply convention', content: 'duplicate attempt' }, fresh),
+    /An archived memory uses the title/,
+  )
+  // The archived file is untouched, and manual tool CRUD still works for active memories.
+  assert.equal(store.readMemory(workspace.id, old.id, { state: 'archived' }).content, 'sharedphrase old reply rule that must stay hidden.')
+  const saved = await tools.memory_save.execute({ title: 'Fresh active note', content: 'manual save still works' }, fresh)
+  assert.equal(saved.action, 'created')
+  assert.equal(store.readMemory(workspace.id, saved.id).state, 'active')
+})
+
 test('memory files use frontmatter, are listed, searchable, updatable and deletable', (t) => {
   let clock = 1_000
   const { store } = makeStore(t, () => clock)
@@ -253,6 +306,11 @@ test('the prompt context is a compact generated index and can be truncated', (t)
     title: 'Release convention',
     content: 'Always run the tests before tagging a release.',
   })
+  const hidden = store.createMemory(workspace.id, {
+    title: 'Version 0.1 retired convention',
+    content: 'This old convention was archived and must not reach prompts.',
+  })
+  store.archiveMemory(workspace.id, hidden.id)
 
   const rendered = renderMemoryContext(store, workspace)
   assert.match(rendered, /## Workspace memory \(dsh-memory\)/)
@@ -262,6 +320,8 @@ test('the prompt context is a compact generated index and can be truncated', (t)
   assert.match(rendered, /Never store passwords/i)
   assert.match(rendered, /memory_save immediately/)
   assert.match(rendered, /even when the message is short/i)
+  assert.doesNotMatch(rendered, /Version 0\.1 retired convention/)
+  assert.doesNotMatch(rendered, /still searchable|archived memories are searchable/i)
 
   const short = renderMemoryContext(store, workspace, { maxChars: 300 })
   assert.match(short, /index truncated/)
@@ -315,6 +375,8 @@ test('summary messages include the index, existing memories and transcript', () 
   assert.match(messages[1].content, /CURRENT MEMORY INDEX:\n# index/)
   assert.match(messages[1].content, /### id: m-1/)
   assert.match(messages[1].content, /NEW TRANSCRIPT:\nUSER:\nhello/)
+  assert.match(messages[0].content, /Archived and deleted memories are hidden/)
+  assert.match(messages[0].content, /must never become new memories/)
 })
 
 test('summary items create, revise by id, and merge duplicate titles', (t) => {
@@ -340,6 +402,34 @@ test('summary items create, revise by id, and merge duplicate titles', (t) => {
   const fresh = store.listMemories(workspace.id).find(item => item.title === 'Fresh note')
   assert.equal(fresh.originSessionId, 's-summary')
   assert.equal(fresh.description, 'fresh')
+})
+
+test('summary items never recreate archived or deleted memories by id or title', (t) => {
+  let clock = 1_000
+  const { store } = makeStore(t, () => clock)
+  const workspace = { id: 'ws-apply-archive', path: 'D:\\project', title: 'Project', sessionIds: [] }
+  store.ensureState()
+  store.ensureWorkspace(workspace)
+  const kept = store.createMemory(workspace.id, { title: 'Current rule', content: 'active content' })
+  const old = store.createMemory(workspace.id, {
+    title: 'Archived preference',
+    content: 'old archived content that must not come back',
+    type: 'feedback',
+  })
+  store.archiveMemory(workspace.id, old.id)
+
+  clock = 2_000
+  const result = applySummaryItems(store, workspace.id, [
+    { id: old.id, title: 'Archived preference', content: 'restored through id', description: 'x', type: 'feedback', tags: [] },
+    { title: 'Archived preference', content: 'recreated through duplicate title', description: 'x', type: 'feedback', tags: [] },
+    { id: 'deleted-note-12345678', title: 'Deleted note', content: 'recreated through deleted id', description: 'x', type: 'project', tags: [] },
+  ], 's-recall')
+
+  assert.deepEqual({ created: result.created, updated: result.updated, skipped: result.skipped }, { created: 0, updated: 0, skipped: 3 })
+  assert.deepEqual(result.errors, [])
+  assert.deepEqual(store.listMemories(workspace.id).map(memory => memory.id), [kept.id])
+  const archived = store.readMemory(workspace.id, old.id, { state: 'archived' })
+  assert.equal(archived.content, 'old archived content that must not come back')
 })
 
 test('summarizeSession skips short or up-to-date sessions without requesting a model call', async (t) => {
@@ -369,6 +459,163 @@ test('summarizeSession skips short or up-to-date sessions without requesting a m
   })
   assert.equal(upToDate.status, 'up-to-date')
   assert.equal(calls, 0)
+})
+
+test('summary skip rules separate recall turns, manual saves, and mixed work turns', () => {
+  const lookup = { type: 'tool/call', data: { name: 'memory_list', arguments: '{}' } }
+  const search = { type: 'tool/call', data: { name: 'memory_search', arguments: '{}' } }
+  const read = { type: 'tool/call', data: { name: 'memory_read', arguments: '{}' } }
+  const save = { type: 'tool/call', data: { name: 'memory_save', arguments: '{}' } }
+  const edit = { type: 'tool/call', data: { name: 'edit_file', arguments: '{}' } }
+
+  assert.equal(summarySkipReason([userEvent('回忆一下，在这个工作区，我对你有什么要求？'), assistantEvent('你之前要求……')]), 'recall-question')
+  assert.equal(summarySkipReason([userEvent('What did I ask you to remember?'), assistantEvent('You asked...')]), 'recall-question')
+  assert.equal(summarySkipReason([userEvent('你还记得我的偏好吗'), assistantEvent('记得')]), 'recall-question')
+  assert.equal(summarySkipReason([userEvent('你还记得吗？'), lookup, assistantEvent('旧记忆')]), 'memory-lookup-turn')
+  assert.equal(summarySkipReason([userEvent('看看你的记忆'), lookup, search, read, assistantEvent('旧记忆')]), 'memory-lookup-turn')
+  assert.equal(summarySkipReason([userEvent('请记住：发布前运行全部测试。'), save, assistantEvent('已保存。')]), 'manual-save-turn')
+  assert.equal(summarySkipReason([userEvent('请记住：发布前运行全部测试。')]), null)
+
+  // A normal implementation turn that merely consults memory plus another tool
+  // still summarizes; the summarizer prompt handles any recited old facts.
+  assert.equal(summarySkipReason([userEvent('继续实现导出功能并沿用现有样式。'), search, edit, assistantEvent('已完成。')]), null)
+  // A recall question that also invokes memory_search is a pure memory-tool
+  // lookup turn; either skip reason keeps the recitation out of summaries.
+  assert.equal(summarySkipReason([userEvent('So can you recall what I asked you?'), search]), 'memory-lookup-turn')
+})
+
+test('summarizeSession skips recall and memory-tool turns, advances the cursor, and creates nothing', async (t) => {
+  const { store } = makeStore(t)
+  const workspace = { id: 'ws-recall-skip', path: 'D:\\project', title: 'Project', sessionIds: [] }
+  store.ensureState()
+  store.ensureWorkspace(workspace)
+  const old = store.createMemory(workspace.id, {
+    title: 'Temporary preference',
+    content: 'The user previously liked a temporary reply style.',
+    type: 'feedback',
+  })
+  store.deleteMemory(workspace.id, old.id)
+  let calls = 0
+  const llm = {
+    async prepareCall() {
+      calls += 1
+      throw new Error('model must not be called for skipped turns')
+    },
+  }
+  const modelSelection = { provider: 'deepseek', model: 'deepseek-chat' }
+  let next = 0
+  const run = async events => {
+    next += 1
+    const id = `s-skip-${next}`
+    const result = await summarizeSession({
+      store,
+      workspace,
+      cursor: 0,
+      llm,
+      modelSelection,
+      session: { id, seq: events.length, readEvents: async () => events },
+    })
+    assert.equal(store.getSessionCursor(id), events.length)
+    return result
+  }
+  const lookup = { type: 'tool/call', data: { name: 'memory_list', arguments: JSON.stringify({ state: 'all' }) } }
+  const search = { type: 'tool/call', data: { name: 'memory_search', arguments: JSON.stringify({ query: 'requirement' }) } }
+  const save = { type: 'tool/call', data: { name: 'memory_save', arguments: JSON.stringify({ title: 'New note', content: 'Fresh fact' }) } }
+
+  const recall = await run([
+    userEvent('回忆一下，在这个工作区，我对你有什么要求？'),
+    assistantEvent('你之前要求：所有回复结尾都要加“爱你”。'),
+  ])
+  assert.equal(recall.status, 'skipped')
+  assert.equal(recall.reason, 'recall-question')
+
+  const lookupTurn = await run([
+    userEvent('把之前保存的记忆都读一遍'),
+    lookup,
+    search,
+    assistantEvent('你之前的要求是结尾加“爱你”。'),
+  ])
+  assert.equal(lookupTurn.status, 'skipped')
+  assert.equal(lookupTurn.reason, 'memory-lookup-turn')
+
+  const manualSave = await run([
+    userEvent('请记住：发布前必须跑全部测试。'),
+    save,
+    assistantEvent('好的，已保存。'),
+  ])
+  assert.equal(manualSave.status, 'skipped')
+  assert.equal(manualSave.reason, 'manual-save-turn')
+
+  const englishRecall = await run([
+    userEvent('Wait, what did I ask you to remember earlier?'),
+    assistantEvent('You asked me to end every reply with “love you”.'),
+  ])
+  assert.equal(englishRecall.status, 'skipped')
+  assert.equal(englishRecall.reason, 'recall-question')
+
+  assert.equal(calls, 0)
+  assert.equal(store.listMemories(workspace.id).length, 0)
+  assert.equal(store.listArchivedMemories(workspace.id).length, 0)
+  assert.equal(store.listAllMemories(workspace.id).length, 0)
+})
+
+test('summarizeSession sends only active memories and ignores archived ids or titles from the model', async (t) => {
+  let clock = 1_000
+  const { store } = makeStore(t, () => clock)
+  const workspace = { id: 'ws-summary-archive', path: 'D:\\project', title: 'Project', sessionIds: [] }
+  store.ensureState()
+  store.ensureWorkspace(workspace)
+  const old = store.createMemory(workspace.id, {
+    title: 'Archived reply rule',
+    content: 'old archived content that must stay out of summaries',
+    description: 'old archived description',
+    type: 'feedback',
+  })
+  store.archiveMemory(workspace.id, old.id)
+
+  let seenPrompt = ''
+  let calls = 0
+  const llm = {
+    async prepareCall(config) {
+      calls += 1
+      return {
+        config: { ...config },
+        async *stream(options) {
+          seenPrompt = `${options.system}\n${options.messages[0].content[0].text}`
+          const answer = JSON.stringify([
+            { id: old.id, title: 'Archived reply rule', content: 'restored via id', type: 'feedback', tags: [] },
+            { title: 'Archived reply rule', content: 'restored via title', type: 'feedback', tags: [] },
+            { title: 'Fresh release rule', description: 'New rule from this turn.', content: 'Releases now require a changelog entry.', type: 'project', tags: ['release'] },
+          ])
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: answer } }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      }
+    },
+  }
+  const events = [
+    userEvent('New decision for this project: every release now requires a changelog entry. Please follow this from now on.'),
+    assistantEvent('Understood. I will require a changelog entry for every future release.'),
+  ]
+  const result = await summarizeSession({
+    store,
+    workspace,
+    llm,
+    cursor: 0,
+    modelSelection: { provider: 'deepseek', model: 'deepseek-chat' },
+    session: { id: 's-summary-archive', seq: 2, readEvents: async () => events },
+  })
+
+  assert.equal(calls, 1)
+  assert.equal(result.status, 'saved')
+  assert.deepEqual({ created: result.created, updated: result.updated, skipped: result.skipped }, { created: 1, updated: 0, skipped: 2 })
+  assert.deepEqual(result.errors, [])
+  assert.equal(seenPrompt.includes(old.id), false)
+  assert.equal(seenPrompt.includes('Archived reply rule'), false)
+  assert.equal(seenPrompt.includes('old archived content'), false)
+  assert.deepEqual(store.listMemories(workspace.id).map(memory => memory.title), ['Fresh release rule'])
+  assert.equal(store.readMemory(workspace.id, old.id, { state: 'archived' }).content, 'old archived content that must stay out of summaries')
+  assert.equal(store.getSessionCursor('s-summary-archive'), 2)
 })
 
 test('a short explicit remember request bypasses the summary threshold', async (t) => {

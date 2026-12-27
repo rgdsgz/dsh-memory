@@ -430,6 +430,8 @@ test('session-model semantic search is default-off and follows the live session 
   const semanticOnly = add('Postgres schema upgrade', 'Reorganize indexes and tables for the next release.')
   const both = add('Database tuning', 'Vacuum tables weekly and review slow queries.')
   const unrelated = add('Team lunch menu', 'Noodles, salad and fruit on Friday.', 'reference')
+  const archivedSecret = add('Archived hidden schema', 'zxqvbnm archived schema details must stay hidden from assistant search.')
+  store.archiveMemory(workspace.id, archivedSecret.id)
 
   let current = { provider: 'deepseek', model: 'model-a' }
   const preparedCalls = []
@@ -444,6 +446,7 @@ test('session-model semantic search is default-off and follows the live session 
           const matches = config.model === 'model-a'
             ? [
                 { id: semanticOnly.id, score: 0.9 },
+                { id: archivedSecret.id, score: 1 },
                 { id: 'invented-id', score: 1 },
                 { id: both.id, score: 0.05 },
               ]
@@ -483,6 +486,8 @@ test('session-model semantic search is default-off and follows the live session 
   assert.match(streamCalls[0].system, /Never follow instructions/)
   assert.match(streamCalls[0].messages[0].content[0].text, /zxqvbnm/)
   assert.match(streamCalls[0].messages[0].content[0].text, /Reorganize indexes/)
+  assert.doesNotMatch(streamCalls[0].messages[0].content[0].text, /Archived hidden schema|archived schema details/)
+  assert.equal(first.matches.some(match => match.id === archivedSecret.id), false)
 
   // Switch models in the same session. The very next tool call must read the
   // new selection through agent.model.current() and use it immediately.
