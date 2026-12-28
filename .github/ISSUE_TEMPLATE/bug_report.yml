@@ -1,0 +1,93 @@
+name: "🐞 Bug 反馈"
+description: "报告 dsh-memory 插件或设置页面出现的问题"
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先搜索已有 Issue，并**不要粘贴 API Key、Token、密码、完整的私人记忆正文或未脱敏的会话日志**。可以先用占位符替换。
+  - type: input
+    id: plugin-version
+    attributes:
+      label: 插件版本
+      description: 可在 DSH 的「插件 → DSH 记忆」或 package.json 中查看。
+      placeholder: "例如 0.4.0"
+    validations:
+      required: true
+  - type: input
+    id: dsh-version
+    attributes:
+      label: DSH Desktop 版本与 profile
+      placeholder: "例如 0.4.0-rc.1（desktop）"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: 操作系统
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - 其他 / Other
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题涉及的模块
+      multiple: true
+      options:
+        - 记忆注入 / 提示上下文
+        - memory_save / memory_search / memory_read / memory_list
+        - 自动摘要
+        - 设置页面 / 记忆浏览与编辑
+        - 归档 / 恢复 / 删除
+        - 语义检索
+        - 导出 / 导入
+        - 安装 / 升级 / 卸载
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 发生了什么
+      description: 描述实际行为、错误提示，以及大概的发生频率。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 请列出最小步骤；如涉及记忆内容，请用虚构示例替代真实正文。
+      placeholder: |
+        1. 打开…
+        2. 点击…
+        3. 看到…
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或截图（已脱敏，可选）
+      description: 请先移除密钥、个人路径、API Key、完整记忆正文和会话内容。
+      render: shell
+    validations:
+      required: false
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已搜索现有 Issues，没有找到相同问题
+          required: true
+        - label: 我已移除或替换内容中的 API Key、Token、密码和私人记忆等敏感信息
+          required: true

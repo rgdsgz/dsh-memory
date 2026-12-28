@@ -2,7 +2,7 @@
 
 DSH Desktop 专用的本地工作区记忆插件：同一个 DSH 工作区里的会话共享一份持久记忆，新会话可以直接续上之前的事实、决定和约定。
 
-仓库：<https://github.com/rgdsgz/dsh-memory> · npm：`@rgdsgz/dsh-memory` · License：Apache-2.0
+仓库：<https://github.com/rgdsgz/dsh-memory> · npm：`@rgdsgz/dsh-memory` · License：Apache-2.0 · 反馈：<https://github.com/rgdsgz/dsh-memory/issues/new/choose>
 
 > 当前版本 `0.4.0`。DSH Desktop `0.4.0-rc.1`（`desktop` profile）。
 
@@ -22,6 +22,7 @@ DSH Desktop 专用的本地工作区记忆插件：同一个 DSH 工作区里的
 - [隐私与安全](#隐私与安全)
 - [常见问题](#常见问题)
 - [已知限制](#已知限制)
+- [问题反馈与参与](#问题反馈与参与)
 - [设计参考](#设计参考)
 - [开发与测试](#开发与测试)
 
@@ -499,6 +500,19 @@ A：先确认设置里「启用语义检索」已打开并保存，然后查看�
 - 只保证当前用户本机的 DSH Web 路由；没有独立的鉴权或加密。
 - 只在 DSH Desktop `0.3.x` 与 `0.4.0-rc.1`（验证于 `0.3.0-rc.5`、`0.4.0-rc.1`）上测试；用的是 `desktop` profile。
 - 插件只给**安装后**的会话使用；安装前创建的会话会被一直忽略，这是有意的边界。
+
+## 问题反馈与参与
+
+使用中遇到问题、有改进建议，或想看看其他用户的用法，可以从这些入口参与：
+
+- 🐞 **Bug 反馈 / 功能建议**：[新建 Issue](https://github.com/rgdsgz/dsh-memory/issues/new/choose)。仓库提供了 [Bug 汇报](https://github.com/rgdsgz/dsh-memory/issues/new?template=bug_report.yml) 和 [功能建议](https://github.com/rgdsgz/dsh-memory/issues/new?template=feature_request.yml) 两个表单模板；提交前请先搜索 [已有 Issues](https://github.com/rgdsgz/dsh-memory/issues)。
+- 💬 **使用讨论与问答**：[GitHub Discussions](https://github.com/rgdsgz/dsh-memory/discussions)。不确定是不是 Bug、想讨论使用方式或分享工作流，适合发到这里。
+- 🔐 **安全问题**：请**不要**在公开 Issue / Discussion 中粘贴漏洞细节或敏感数据，改通过 [GitHub 私密漏洞报告](https://github.com/rgdsgz/dsh-memory/security/advisories/new) 联系维护者。
+- 🤝 **参与贡献**：提交 PR 前请看 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+> **公开反馈前请先脱敏**：不要粘贴 API Key、Token、密码、完整私人记忆正文或未脱敏的会话日志。需要说明问题时，用文字描述最小复现步骤即可。
+
+English: Bug reports and feature requests are welcome via the [issue forms](https://github.com/rgdsgz/dsh-memory/issues/new/choose); usage questions and ideas can go to [Discussions](https://github.com/rgdsgz/dsh-memory/discussions). For security issues, use [private vulnerability reporting](https://github.com/rgdsgz/dsh-memory/security/advisories/new) instead of a public issue.
 
 ## 设计参考
 
