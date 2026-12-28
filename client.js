@@ -168,6 +168,7 @@ window.__ModuleLoader__.load({
         selectAll: 'Select all in list',
         selectedCount: '{count} selected',
         batchHint: '{count} selected — check memories in the list to act on them together.',
+        batchGroupLabel: 'Batch memory actions',
         batchArchive: 'Archive selected ({count})',
         batchRestore: 'Restore selected ({count})',
         batchPin: 'Pin selected ({count})',
@@ -175,11 +176,11 @@ window.__ModuleLoader__.load({
         batchExport: 'Save selected to file ({count})',
         batchDelete: 'Delete selected ({count})',
         confirmDeleteBatch: 'Delete the {count} selected memories permanently? They will disappear from assistant search and cannot be recalled again. This cannot be undone.',
-        batchDeleted: 'Deleted {count} memory(ies). They are no longer available to assistant search.',
-        batchArchived: 'Archived {count} memory(ies). They are hidden from assistant search; restore them here anytime.',
-        batchRestored: 'Restored {count} memory(ies).',
-        batchPinned: 'Pinned {count} memory(ies).',
-        batchUnpinned: 'Unpinned {count} memory(ies).',
+        batchDeleted: 'Deleted memories: {count}. They are no longer available to assistant search.',
+        batchArchived: 'Archived memories: {count}. They are hidden from assistant search; restore them here anytime.',
+        batchRestored: 'Restored memories: {count}.',
+        batchPinned: 'Pinned memories: {count}.',
+        batchUnpinned: 'Unpinned memories: {count}.',
         batchFailed: 'Completed {ok}; {failed} failed: {reason}',
         pinnedBadge: 'Pinned',
         archivedBadge: 'Archived',
@@ -314,6 +315,7 @@ window.__ModuleLoader__.load({
         selectAll: '全选当前列表',
         selectedCount: '已选 {count} 条',
         batchHint: '已选 {count} 条——勾选列表中的记忆即可批量操作。',
+        batchGroupLabel: '批量记忆操作',
         batchArchive: '归档所选（{count}）',
         batchRestore: '恢复所选（{count}）',
         batchPin: '固定所选（{count}）',
@@ -603,6 +605,8 @@ window.__ModuleLoader__.load({
             setSelected(new Set())
             setActionNotice('')
             setActionError('')
+            setBatchNotice('')
+            setBatchError('')
             setQueryInput('')
             setQuery('')
             setStateFilter('all')
@@ -661,10 +665,14 @@ window.__ModuleLoader__.load({
 
           const [actionNotice, setActionNotice] = useState('')
           const [actionError, setActionError] = useState('')
+          const [batchNotice, setBatchNotice] = useState('')
+          const [batchError, setBatchError] = useState('')
 
           function clearActionMessages() {
             setActionNotice('')
             setActionError('')
+            setBatchNotice('')
+            setBatchError('')
           }
 
           async function refreshMemoryData() {
@@ -1021,7 +1029,17 @@ window.__ModuleLoader__.load({
           async function runBatch(action) {
             if (!workspaceId || selected.size === 0 || busyAction) return
             const wsId = workspaceId
-            const ids = [...selected]
+            const chosen = listMemories.filter(memory => selected.has(memory.id))
+            const applicable = {
+              archive: memory => memory.state !== 'archived',
+              restore: memory => memory.state === 'archived',
+              pin: memory => memory.pinned !== true,
+              unpin: memory => memory.pinned === true,
+              delete: () => true,
+            }[action]
+            if (!applicable) return
+            const ids = chosen.filter(applicable).map(memory => memory.id)
+            if (ids.length === 0) return
             if (action === 'delete') {
               let confirmed = false
               try {
@@ -1055,7 +1073,7 @@ window.__ModuleLoader__.load({
                   pin: 'batchPinned',
                   unpin: 'batchUnpinned',
                 }
-                setActionNotice(tf(noticeKeys[action], { count: succeeded.length }) + evicted)
+                setBatchNotice(tf(noticeKeys[action], { count: succeeded.length }) + evicted)
                 const updated = Array.isArray(data.updated) ? data.updated : []
                 const updatedById = new Map(updated.map(item => [item.id, item]))
                 const currentId = detail && detail.id
@@ -1074,10 +1092,10 @@ window.__ModuleLoader__.load({
               if (failed.length > 0) {
                 const first = failed[0] || {}
                 const reason = first.message || first.code || ''
-                setActionError(tf('batchFailed', { ok: succeeded.length, failed: failed.length, reason }) + evicted)
+                setBatchError(tf('batchFailed', { ok: succeeded.length, failed: failed.length, reason }) + evicted)
               }
             } catch (caught) {
-              if (workspaceRef.current === wsId) setActionError(caught?.message || String(caught))
+              if (workspaceRef.current === wsId) setBatchError(caught?.message || String(caught))
             } finally {
               if (workspaceRef.current === wsId) setBusyAction('')
             }
@@ -1212,18 +1230,32 @@ window.__ModuleLoader__.load({
           function renderMemoryBrowser() {
             const allSelected = listMemories.length > 0 && listMemories.every(memory => selected.has(memory.id))
             const batchDisabled = busyAction !== '' || selected.size === 0
-            const batchBar = workspace && listMemories.length > 0 && h('div', { style: s.batchBar },
-              h('span', { style: { ...s.hint, marginTop: 0, marginBottom: 6 } }, tf('batchHint', { count: selected.size })),
-              h('div', { style: s.batchButtons },
-                [['archive', 'batchArchive'], ['restore', 'batchRestore'], ['pin', 'batchPin'], ['unpin', 'batchUnpin']].map(([action, key]) =>
-                  h('button', {
+            const selectedMemories = listMemories.filter(memory => selected.has(memory.id))
+            const applicable = {
+              archive: selectedMemories.filter(memory => memory.state !== 'archived'),
+              restore: selectedMemories.filter(memory => memory.state === 'archived'),
+              pin: selectedMemories.filter(memory => memory.pinned !== true),
+              unpin: selectedMemories.filter(memory => memory.pinned === true),
+            }
+            const batchMessage = batchError || batchNotice
+            const batchBar = workspace && (listMemories.length > 0 || batchMessage) && h('div', {
+              style: s.batchBar,
+              role: 'group',
+              'aria-label': t('batchGroupLabel'),
+            },
+              listMemories.length > 0 && h('span', { style: { ...s.hint, marginTop: 0, marginBottom: 6 } }, tf('batchHint', { count: selected.size })),
+              listMemories.length > 0 && h('div', { style: s.batchButtons },
+                [['archive', 'batchArchive'], ['restore', 'batchRestore'], ['pin', 'batchPin'], ['unpin', 'batchUnpin']].map(([action, key]) => {
+                  const count = applicable[action].length
+                  const disabled = busyAction !== '' || count === 0
+                  return h('button', {
                     key: action,
                     type: 'button',
-                    style: { ...s.button, opacity: batchDisabled ? 0.55 : 1 },
-                    disabled: batchDisabled,
+                    style: { ...s.button, opacity: disabled ? 0.55 : 1 },
+                    disabled,
                     onClick: () => { void runBatch(action) },
-                  }, busyAction === `batch:${action}` ? t('working') : tf(key, { count: selected.size })),
-                ),
+                  }, busyAction === `batch:${action}` ? t('working') : tf(key, { count }))
+                }),
                 h('button', {
                   type: 'button',
                   style: { ...s.button, opacity: batchDisabled ? 0.55 : 1 },
@@ -1237,6 +1269,12 @@ window.__ModuleLoader__.load({
                   onClick: () => { void runBatch('delete') },
                 }, busyAction === 'batch:delete' ? t('working') : tf('batchDelete', { count: selected.size })),
               ),
+              batchMessage && h('div', {
+                role: batchError ? 'alert' : 'status',
+                style: batchError
+                  ? { ...s.error, marginTop: 8, padding: '8px 4px' }
+                  : { ...s.notice, marginTop: 8, padding: '8px 4px' },
+              }, batchMessage),
             )
             const listHeading = h('div', { style: s.listHeader },
               h('h4', { style: s.subheading }, tf('listHeading', { total: listLoaded ? listInfo.total : 0 })),
@@ -1258,13 +1296,18 @@ window.__ModuleLoader__.load({
                     type: 'checkbox',
                     checked: allSelected,
                     disabled: busyAction !== '',
+                    ref: element => { if (element) element.indeterminate = selected.size > 0 && !allSelected },
                     onChange: toggleSelectAll,
                   }),
                   h('span', {}, t('selectAll')),
                 ),
                 listMemories.map(memory => {
-                  const active = !isNew && ((detail && detail.id === memory.id) || pendingDetailId === memory.id)
-                  return h('div', { key: memory.id, style: { ...s.item, ...(active ? s.itemActive : {}) } },
+                  const isCurrent = !isNew && Boolean(detail && detail.id === memory.id)
+                  const active = pendingDetailId === memory.id || (isCurrent && pendingDetailId === '')
+                  const itemStyle = active
+                    ? { ...s.item, ...s.itemActive }
+                    : isCurrent ? { ...s.item, opacity: 0.6 } : s.item
+                  return h('div', { key: memory.id, style: itemStyle },
                     h('input', {
                       type: 'checkbox',
                       checked: selected.has(memory.id),

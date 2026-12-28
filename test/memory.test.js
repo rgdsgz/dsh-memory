@@ -846,7 +846,8 @@ test('memory UI keeps the list and editor visible while switching memories', () 
   // Per-workspace request handlers only clear busy/error state of the
   // workspace that started the request.
   assert.equal((clientSource.match(/if \(workspaceRef\.current === wsId\) setBusyAction\(''\)/g) || []).length, 7)
-  assert.equal((clientSource.match(/if \(workspaceRef\.current === wsId\) setActionError/g) || []).length, 7)
+  assert.equal((clientSource.match(/if \(workspaceRef\.current === wsId\) setActionError/g) || []).length, 6)
+  assert.equal((clientSource.match(/if \(workspaceRef\.current === wsId\) setBatchError/g) || []).length, 1)
 })
 
 test('memory UI exposes batch actions and sends them through one endpoint', () => {
@@ -858,12 +859,27 @@ test('memory UI exposes batch actions and sends them through one endpoint', () =
   assert.match(clientSource, /\[\['archive', 'batchArchive'\], \['restore', 'batchRestore'\], \['pin', 'batchPin'\], \['unpin', 'batchUnpin'\]\]/)
   assert.match(clientSource, /onClick: exportSelected,\s*\}, busyAction === 'export' \? t\('exporting'\) : tf\('batchExport'/)
   assert.match(clientSource, /onClick: \(\) => \{ void runBatch\('delete'\) \}/)
+  // Batch buttons are enabled and counted per applicable action, and both
+  // successes and failures render inside the batch toolbar instead of below
+  // the whole card where long lists would push them off-screen.
+  assert.match(runBatch, /const chosen = listMemories\.filter\(memory => selected\.has\(memory\.id\)\)/)
+  assert.match(runBatch, /const ids = chosen\.filter\(applicable\)\.map\(memory => memory\.id\)/)
+  assert.match(clientSource, /archive: selectedMemories\.filter\(memory => memory\.state !== 'archived'\)/)
+  assert.match(clientSource, /restore: selectedMemories\.filter\(memory => memory\.state === 'archived'\)/)
+  assert.match(clientSource, /pin: selectedMemories\.filter\(memory => memory\.pinned !== true\)/)
+  assert.match(clientSource, /unpin: selectedMemories\.filter\(memory => memory\.pinned === true\)/)
+  assert.match(clientSource, /const count = applicable\[action\]\.length/)
+  assert.match(clientSource, /const disabled = busyAction !== '' \|\| count === 0/)
+  assert.match(clientSource, /setBatchNotice\(tf\(noticeKeys\[action\], \{ count: succeeded\.length \}\) \+ evicted\)/)
+  assert.match(clientSource, /setBatchError\(tf\('batchFailed'/)
+  assert.match(clientSource, /role: 'group',\s*'aria-label': t\('batchGroupLabel'\)/)
+  assert.match(clientSource, /role: batchError \? 'alert' : 'status'/)
   const enStart = clientSource.indexOf('en: {')
   const zhStart = clientSource.indexOf('zh: {')
   assert.ok(enStart >= 0 && zhStart > enStart)
   const enBlock = clientSource.slice(enStart, zhStart)
   const zhBlock = clientSource.slice(zhStart)
-  for (const key of ['batchHint', 'batchArchive', 'batchRestore', 'batchPin', 'batchUnpin', 'batchExport', 'batchDelete', 'confirmDeleteBatch', 'batchDeleted', 'batchArchived', 'batchRestored', 'batchPinned', 'batchUnpinned', 'batchFailed']) {
+  for (const key of ['batchHint', 'batchGroupLabel', 'batchArchive', 'batchRestore', 'batchPin', 'batchUnpin', 'batchExport', 'batchDelete', 'confirmDeleteBatch', 'batchDeleted', 'batchArchived', 'batchRestored', 'batchPinned', 'batchUnpinned', 'batchFailed']) {
     assert.match(enBlock, new RegExp(`\\b${key}:`), `missing en copy for ${key}`)
     assert.match(zhBlock, new RegExp(`\\b${key}:`), `missing zh copy for ${key}`)
   }

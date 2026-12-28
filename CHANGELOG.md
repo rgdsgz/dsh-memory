@@ -2,6 +2,23 @@
 
 本文件记录 `@rgdsgz/dsh-memory` 的用户可见变更。版本号遵循语义化版本。
 
+## 0.5.1 — 2026-12-28
+
+### 修复
+
+- **批量操作只计数并执行适用的记忆**：按钮按所选记忆的当前状态与固定标记分别计数；例如全部为活跃记忆时“恢复所选”显示 0 并禁用，已固定的记忆不计入“固定所选”，未固定的记忆不计入“取消固定所选”。`runBatch` 只向批量接口提交对应动作适用的 id，避免对已归档或已固定记忆重复操作却提示“成功”。
+- **批量结果提示移到操作入口下方**：批量成功与失败提示现在显示在批量工具条内、紧邻触发按钮；即使操作后当前列表为空也保留提示，不再因为长列表把结果推到屏幕外。批量失败使用 `role="alert"`，批量工具条带分组语义与可读名称。
+- **切换细节**：新详情加载期间弱化上一条详情的选中样式，只高亮目标条目；全选复选框支持半选（indeterminate）状态；英文批量提示改为自然表达。
+
+### 测试
+
+- 自动化测试保持 38 项，新增客户端静态回归断言覆盖按适用动作计数与禁用、提交前过滤、就地批量提示与无障碍角色。已在真实 DSH Desktop 界面复核：3 条记忆中 1 条固定并全选时，归档 3 / 恢复 0（禁用）/ 固定 2 / 取消固定 1 / 保存 3 / 删除 3；归档后恢复 3，最后批量删除并确认列表清空后的提示仍在工具条内。
+- README 与 `docs/DETAIL.md` 补充 0.5.1 修复说明。
+
+### English summary (0.5.1)
+
+Follow-up UX fixes for batch actions: each batch button is counted and enabled only for applicable memories (for example, restoring archived-only items or pinning unpinned items), and the client submits only those applicable ids. Batch success and failure messages now render inside the batch toolbar next to the buttons and remain visible when a batch empties the current list; failures use `role="alert"`. Also weakens the previous detail highlight while a new detail loads, adds indeterminate select-all state, and improves English batch copy. Test suite: 38 passing tests plus real Desktop UI verification.
+
 ## 0.5.0 — 2026-12-28
 
 ### 新增

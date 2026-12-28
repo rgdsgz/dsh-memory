@@ -258,8 +258,13 @@ actions in the settings memory browser (archive, restore, pin, unpin, delete,
 and export selected) through `POST /api/rgdsgz/dsh-memory/memories/batch`,
 with per-item results, partial failures, capacity-aware restore and workspace
 isolation, and fixes UI flicker and stale-response races when switching
-memories or workspaces. These are covered by 38 automated tests in
-`test/memory.test.js` and `test/features.test.js`.
+memories or workspaces. Version 0.5.1 follows up on the batch browser UX:
+each batch button is counted and enabled only for applicable memories, the
+client submits only those applicable ids, and success/failure feedback is
+rendered inside the batch toolbar (with `role="alert"` for failures) so it
+stays visible even when a batch empties the current list. These are covered
+by 38 automated tests in `test/memory.test.js` and `test/features.test.js`,
+plus real DSH Desktop UI verification of the batch flow and inline notices.
 
 Validated against DSH Desktop `0.4.0-rc.1` on 2026-12-27 in an isolated
 `desktop` profile (separate DSH_HOME, real DSH Web shell): the Settings → 记忆
