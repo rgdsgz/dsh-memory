@@ -824,3 +824,47 @@ test('native select controls and option popups use opaque DSH theme colors', () 
   assert.equal((clientSource.match(/h\('option'/g) || []).length, 11)
   assert.equal((clientSource.match(/style: optionStyle/g) || []).length, 11)
 })
+
+test('memory UI keeps the list and editor visible while switching memories', () => {
+  const clientSource = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  const openMemory = clientSource.match(/async function openMemory\(id\) \{[\s\S]*?\n          \}/)[0]
+  assert.match(openMemory, /setPendingDetailId\(id\)/)
+  assert.doesNotMatch(openMemory, /setDetail\(null\)/)
+  assert.match(openMemory, /if \(workspaceRef\.current !== wsId \|\| requestId !== detailRequestRef\.current\) return/)
+  assert.match(openMemory, /if \(workspaceRef\.current === wsId && requestId === detailRequestRef\.current\) setDetailLoading\(false\)/)
+
+  // A refresh keeps the previous list mounted instead of replacing it with
+  // the loading placeholder; only the first load shows the placeholder.
+  assert.match(clientSource, /else if \(listLoading && !listLoaded\) \{\s*listBody = h\('div', \{ style: s\.note \}, t\('listLoading'\)\)/)
+  assert.doesNotMatch(clientSource, /else if \(listLoading\) \{\s*listBody = h\('div', \{ style: s\.note \}, t\('listLoading'\)\)/)
+  assert.match(clientSource, /listLoading && listLoaded \? `\$\{tf\('selectedCount'/)
+
+  // Stale workspace refreshes must not switch the selection back.
+  assert.match(clientSource, /const seq = \+\+wsLoadSeqRef\.current/)
+  assert.match(clientSource, /if \(seq !== wsLoadSeqRef\.current\) return/)
+  assert.match(clientSource, /if \(previous && list\.some\(item => item\.id === previous\)\) return previous/)
+  // Per-workspace request handlers only clear busy/error state of the
+  // workspace that started the request.
+  assert.equal((clientSource.match(/if \(workspaceRef\.current === wsId\) setBusyAction\(''\)/g) || []).length, 7)
+  assert.equal((clientSource.match(/if \(workspaceRef\.current === wsId\) setActionError/g) || []).length, 7)
+})
+
+test('memory UI exposes batch actions and sends them through one endpoint', () => {
+  const clientSource = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  const runBatch = clientSource.match(/async function runBatch\(action\) \{[\s\S]*?\n          \}/)[0]
+  assert.match(runBatch, /requestJson\('\/memories\/batch'/)
+  assert.match(runBatch, /const wsId = workspaceId/)
+  assert.match(runBatch, /if \(workspaceRef\.current !== wsId\) return/)
+  assert.match(clientSource, /\[\['archive', 'batchArchive'\], \['restore', 'batchRestore'\], \['pin', 'batchPin'\], \['unpin', 'batchUnpin'\]\]/)
+  assert.match(clientSource, /onClick: exportSelected,\s*\}, busyAction === 'export' \? t\('exporting'\) : tf\('batchExport'/)
+  assert.match(clientSource, /onClick: \(\) => \{ void runBatch\('delete'\) \}/)
+  const enStart = clientSource.indexOf('en: {')
+  const zhStart = clientSource.indexOf('zh: {')
+  assert.ok(enStart >= 0 && zhStart > enStart)
+  const enBlock = clientSource.slice(enStart, zhStart)
+  const zhBlock = clientSource.slice(zhStart)
+  for (const key of ['batchHint', 'batchArchive', 'batchRestore', 'batchPin', 'batchUnpin', 'batchExport', 'batchDelete', 'confirmDeleteBatch', 'batchDeleted', 'batchArchived', 'batchRestored', 'batchPinned', 'batchUnpinned', 'batchFailed']) {
+    assert.match(enBlock, new RegExp(`\\b${key}:`), `missing en copy for ${key}`)
+    assert.match(zhBlock, new RegExp(`\\b${key}:`), `missing zh copy for ${key}`)
+  }
+})

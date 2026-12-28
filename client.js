@@ -50,6 +50,11 @@ window.__ModuleLoader__.load({
       columnWide: { flex: '1 1 360px', minWidth: 0 },
       searchForm: { display: 'flex', gap: 8, alignItems: 'center', flex: '1 1 280px', marginTop: 10, flexWrap: 'wrap' },
       listHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginTop: 12 },
+      batchBar: {
+        marginTop: 8, padding: '8px 10px', border: '1px dashed rgba(128,128,128,0.4)',
+        borderRadius: 8, background: 'rgba(128,128,128,0.06)',
+      },
+      batchButtons: { display: 'flex', flexWrap: 'wrap', gap: 6 },
       item: {
         display: 'flex', alignItems: 'flex-start', gap: 9, padding: '8px 10px',
         border: '1px solid rgba(128,128,128,0.28)', borderRadius: 8, marginTop: 8,
@@ -162,6 +167,20 @@ window.__ModuleLoader__.load({
         listNoResult: 'No memories match the current search and filters.',
         selectAll: 'Select all in list',
         selectedCount: '{count} selected',
+        batchHint: '{count} selected — check memories in the list to act on them together.',
+        batchArchive: 'Archive selected ({count})',
+        batchRestore: 'Restore selected ({count})',
+        batchPin: 'Pin selected ({count})',
+        batchUnpin: 'Unpin selected ({count})',
+        batchExport: 'Save selected to file ({count})',
+        batchDelete: 'Delete selected ({count})',
+        confirmDeleteBatch: 'Delete the {count} selected memories permanently? They will disappear from assistant search and cannot be recalled again. This cannot be undone.',
+        batchDeleted: 'Deleted {count} memory(ies). They are no longer available to assistant search.',
+        batchArchived: 'Archived {count} memory(ies). They are hidden from assistant search; restore them here anytime.',
+        batchRestored: 'Restored {count} memory(ies).',
+        batchPinned: 'Pinned {count} memory(ies).',
+        batchUnpinned: 'Unpinned {count} memory(ies).',
+        batchFailed: 'Completed {ok}; {failed} failed: {reason}',
         pinnedBadge: 'Pinned',
         archivedBadge: 'Archived',
         newMemory: 'New memory',
@@ -294,6 +313,20 @@ window.__ModuleLoader__.load({
         listNoResult: '没有符合当前搜索和筛选条件的记忆。',
         selectAll: '全选当前列表',
         selectedCount: '已选 {count} 条',
+        batchHint: '已选 {count} 条——勾选列表中的记忆即可批量操作。',
+        batchArchive: '归档所选（{count}）',
+        batchRestore: '恢复所选（{count}）',
+        batchPin: '固定所选（{count}）',
+        batchUnpin: '取消固定所选（{count}）',
+        batchExport: '保存所选到文件（{count}）',
+        batchDelete: '删除所选（{count}）',
+        confirmDeleteBatch: '确定永久删除所选的 {count} 条记忆吗？删除后助手将无法再检索或回忆它们，此操作无法撤销。',
+        batchDeleted: '已删除 {count} 条记忆，助手将无法再检索或回忆它们。',
+        batchArchived: '已归档 {count} 条记忆。助手已无法检索到它们；可在此处随时恢复或删除。',
+        batchRestored: '已恢复 {count} 条记忆。',
+        batchPinned: '已固定 {count} 条记忆。',
+        batchUnpinned: '已取消固定 {count} 条记忆。',
+        batchFailed: '已完成 {ok} 条，{failed} 条失败：{reason}',
         pinnedBadge: '已固定',
         archivedBadge: '已归档',
         newMemory: '新建记忆',
@@ -484,6 +517,7 @@ window.__ModuleLoader__.load({
           const [isNew, setIsNew] = useState(false)
           const [draft, setDraft] = useState(emptyDraft)
           const [detailLoading, setDetailLoading] = useState(false)
+          const [pendingDetailId, setPendingDetailId] = useState('')
           const [busyAction, setBusyAction] = useState('')
 
           const [exportPath, setExportPath] = useState('')
@@ -492,6 +526,8 @@ window.__ModuleLoader__.load({
 
           const workspaceRef = useRef(workspaceId)
           workspaceRef.current = workspaceId
+          const wsLoadSeqRef = useRef(0)
+          const detailRequestRef = useRef(0)
           const fileInputRef = useRef(null)
 
           useEffect(() => {
@@ -522,22 +558,28 @@ window.__ModuleLoader__.load({
           }, [snapshot.status, snapshot.revision])
 
           async function loadWorkspaces(preferredId) {
+            const seq = ++wsLoadSeqRef.current
             setWsLoading(true)
             setWsError('')
             try {
               const data = await requestJson('/workspaces')
+              if (seq !== wsLoadSeqRef.current) return
               const list = Array.isArray(data.workspaces) ? data.workspaces : []
               setWorkspaces(list)
               setApiMeta({ limits: data.limits || {}, embedding: data.embedding || null, semantic: data.semantic || null })
               setWorkspaceId(previous => {
+                // Keep the user's current selection if it still exists; a
+                // refresh started in another workspace must not switch back.
+                if (previous && list.some(item => item.id === previous)) return previous
                 const wanted = preferredId !== undefined && preferredId !== null ? preferredId : previous
                 if (wanted && list.some(item => item.id === wanted)) return wanted
                 return list[0]?.id || ''
               })
             } catch (caught) {
+              if (seq !== wsLoadSeqRef.current) return
               setWsError(caught?.message || t('saveFailed'))
             } finally {
-              setWsLoading(false)
+              if (seq === wsLoadSeqRef.current) setWsLoading(false)
             }
           }
 
@@ -547,10 +589,17 @@ window.__ModuleLoader__.load({
 
           // Switching workspaces resets per-workspace UI state.
           useEffect(() => {
+            detailRequestRef.current += 1
             setDetail(null)
             setIsNew(false)
             setDraft(emptyDraft())
             setDetailLoading(false)
+            setPendingDetailId('')
+            setListMemories([])
+            setListInfo({ mode: 'list', total: 0, semantic: null, stats: null })
+            setListLoaded(false)
+            setListLoading(false)
+            setListError('')
             setSelected(new Set())
             setActionNotice('')
             setActionError('')
@@ -559,6 +608,8 @@ window.__ModuleLoader__.load({
             setStateFilter('all')
             setTypeFilter('all')
             setExportPath('')
+            setImportFile(null)
+            setBusyAction('')
           }, [workspaceId])
 
           useEffect(() => {
@@ -690,37 +741,47 @@ window.__ModuleLoader__.load({
           }
 
           async function openMemory(id) {
-            if (!workspaceId) return
+            if (!workspaceId || busyAction) return
             const wsId = workspaceId
+            const requestId = ++detailRequestRef.current
             clearActionMessages()
             setDetailLoading(true)
-            setDetail(null)
+            setPendingDetailId(id)
             setIsNew(false)
             try {
               const params = new URLSearchParams({ workspaceId: wsId, id })
               const data = await requestJson(`/memory?${params.toString()}`)
-              if (workspaceRef.current !== wsId) return
+              if (workspaceRef.current !== wsId || requestId !== detailRequestRef.current) return
               setDetail(data.memory)
               setDraft(draftFromMemory(data.memory))
+              setPendingDetailId('')
             } catch (caught) {
-              if (workspaceRef.current === wsId) setActionError(caught?.message || String(caught))
+              if (workspaceRef.current === wsId && requestId === detailRequestRef.current) {
+                setActionError(caught?.message || String(caught))
+                setPendingDetailId('')
+              }
             } finally {
-              if (workspaceRef.current === wsId) setDetailLoading(false)
+              if (workspaceRef.current === wsId && requestId === detailRequestRef.current) setDetailLoading(false)
             }
           }
 
           function startNew() {
+            detailRequestRef.current += 1
             clearActionMessages()
             setDetail(null)
             setIsNew(true)
             setDraft(emptyDraft())
             setDetailLoading(false)
+            setPendingDetailId('')
           }
 
           function closeEditor() {
+            detailRequestRef.current += 1
             setDetail(null)
             setIsNew(false)
             setDraft(emptyDraft())
+            setDetailLoading(false)
+            setPendingDetailId('')
           }
 
           function setDraftField(key, value) {
@@ -735,6 +796,7 @@ window.__ModuleLoader__.load({
 
           async function saveMemory() {
             if (!workspaceId || busyAction) return
+            const wsId = workspaceId
             clearActionMessages()
             setBusyAction('save')
             const wasNew = isNew
@@ -748,25 +810,27 @@ window.__ModuleLoader__.load({
                 pinned: Boolean(draft.pinned),
               }
               const data = wasNew
-                ? await requestJson('/memory', { method: 'POST', body: { workspaceId, ...payload } })
+                ? await requestJson('/memory', { method: 'POST', body: { workspaceId: wsId, ...payload } })
                 : await requestJson('/memory/update', {
                   method: 'POST',
-                  body: { workspaceId, id: detail.id, patch: payload },
+                  body: { workspaceId: wsId, id: detail.id, patch: payload },
                 })
+              if (workspaceRef.current !== wsId) return
               setDetail(data.memory)
               setDraft(draftFromMemory(data.memory))
               setIsNew(false)
               setActionNotice((wasNew ? t('memoryCreated') : t('memorySaved')) + evictSuffix(data.archivedIds))
               await refreshMemoryData()
             } catch (caught) {
-              setActionError(caught?.message || String(caught))
+              if (workspaceRef.current === wsId) setActionError(caught?.message || String(caught))
             } finally {
-              setBusyAction('')
+              if (workspaceRef.current === wsId) setBusyAction('')
             }
           }
 
           async function deleteMemory() {
             if (!workspaceId || !detail || busyAction) return
+            const wsId = workspaceId
             let confirmed = false
             try {
               confirmed = window.confirm(t('confirmDelete'))
@@ -780,8 +844,9 @@ window.__ModuleLoader__.load({
             try {
               await requestJson('/memory/delete', {
                 method: 'POST',
-                body: { workspaceId, id: deletedId, state: 'any' },
+                body: { workspaceId: wsId, id: deletedId, state: 'any' },
               })
+              if (workspaceRef.current !== wsId) return
               setSelected(previous => {
                 const next = new Set(previous)
                 next.delete(deletedId)
@@ -791,49 +856,53 @@ window.__ModuleLoader__.load({
               setActionNotice(t('memoryDeleted'))
               await refreshMemoryData()
             } catch (caught) {
-              setActionError(caught?.message || String(caught))
+              if (workspaceRef.current === wsId) setActionError(caught?.message || String(caught))
             } finally {
-              setBusyAction('')
+              if (workspaceRef.current === wsId) setBusyAction('')
             }
           }
 
           async function archiveMemory() {
             if (!workspaceId || !detail || busyAction) return
+            const wsId = workspaceId
             clearActionMessages()
             setBusyAction('archive')
             try {
               const data = await requestJson('/memory/archive', {
                 method: 'POST',
-                body: { workspaceId, id: detail.id },
+                body: { workspaceId: wsId, id: detail.id },
               })
+              if (workspaceRef.current !== wsId) return
               setDetail(data.memory)
               setDraft(draftFromMemory(data.memory))
               setActionNotice(t('memoryArchived'))
               await refreshMemoryData()
             } catch (caught) {
-              setActionError(caught?.message || String(caught))
+              if (workspaceRef.current === wsId) setActionError(caught?.message || String(caught))
             } finally {
-              setBusyAction('')
+              if (workspaceRef.current === wsId) setBusyAction('')
             }
           }
 
           async function restoreMemory() {
             if (!workspaceId || !detail || busyAction) return
+            const wsId = workspaceId
             clearActionMessages()
             setBusyAction('restore')
             try {
               const data = await requestJson('/memory/restore', {
                 method: 'POST',
-                body: { workspaceId, id: detail.id },
+                body: { workspaceId: wsId, id: detail.id },
               })
+              if (workspaceRef.current !== wsId) return
               setDetail(data.memory)
               setDraft(draftFromMemory(data.memory))
               setActionNotice(t('memoryRestored') + evictSuffix(data.archivedIds))
               await refreshMemoryData()
             } catch (caught) {
-              setActionError(caught?.message || String(caught))
+              if (workspaceRef.current === wsId) setActionError(caught?.message || String(caught))
             } finally {
-              setBusyAction('')
+              if (workspaceRef.current === wsId) setBusyAction('')
             }
           }
 
@@ -870,22 +939,24 @@ window.__ModuleLoader__.load({
 
           async function exportSelected() {
             if (!workspaceId || selected.size === 0 || busyAction) return
+            const wsId = workspaceId
             clearActionMessages()
             setBusyAction('export')
             try {
               const data = await requestJson('/export', {
                 method: 'POST',
                 body: {
-                  workspaceId,
+                  workspaceId: wsId,
                   ids: [...selected],
                   path: exportPath.trim() || undefined,
                 },
               })
+              if (workspaceRef.current !== wsId) return
               setActionNotice(tf('exportedNotice', { count: data.count, path: data.path }))
             } catch (caught) {
-              setActionError(caught?.message || String(caught))
+              if (workspaceRef.current === wsId) setActionError(caught?.message || String(caught))
             } finally {
-              setBusyAction('')
+              if (workspaceRef.current === wsId) setBusyAction('')
             }
           }
 
@@ -914,6 +985,7 @@ window.__ModuleLoader__.load({
 
           async function importMemories() {
             if (!workspaceId || busyAction) return
+            const wsId = workspaceId
             clearActionMessages()
             if (!importFile) {
               setActionError(t('noFileSelected'))
@@ -924,11 +996,12 @@ window.__ModuleLoader__.load({
               const data = await requestJson('/import', {
                 method: 'POST',
                 body: {
-                  workspaceId,
+                  workspaceId: wsId,
                   bundleText: importFile.text,
                   conflict: importConflict,
                 },
               })
+              if (workspaceRef.current !== wsId) return
               setActionNotice(tf('importNotice', {
                 imported: data.imported || 0,
                 updated: data.updated || 0,
@@ -939,9 +1012,74 @@ window.__ModuleLoader__.load({
               try { if (fileInputRef.current) fileInputRef.current.value = '' } catch {}
               await refreshMemoryData()
             } catch (caught) {
-              setActionError(caught?.message || String(caught))
+              if (workspaceRef.current === wsId) setActionError(caught?.message || String(caught))
             } finally {
-              setBusyAction('')
+              if (workspaceRef.current === wsId) setBusyAction('')
+            }
+          }
+
+          async function runBatch(action) {
+            if (!workspaceId || selected.size === 0 || busyAction) return
+            const wsId = workspaceId
+            const ids = [...selected]
+            if (action === 'delete') {
+              let confirmed = false
+              try {
+                confirmed = window.confirm(tf('confirmDeleteBatch', { count: ids.length }))
+              } catch {
+                confirmed = false
+              }
+              if (!confirmed) return
+            }
+            clearActionMessages()
+            setBusyAction(`batch:${action}`)
+            try {
+              const data = await requestJson('/memories/batch', {
+                method: 'POST',
+                body: { workspaceId: wsId, action, ids },
+              })
+              if (workspaceRef.current !== wsId) return
+              const succeeded = Array.isArray(data.succeeded) ? data.succeeded : []
+              const failed = Array.isArray(data.failed) ? data.failed : []
+              const doneIds = new Set(succeeded)
+              const evicted = action === 'restore' ? evictSuffix(data.archivedIds) : ''
+              if (succeeded.length > 0) {
+                setSelected(previous => {
+                  const next = new Set([...previous].filter(id => !doneIds.has(id)))
+                  return next.size === previous.size ? previous : next
+                })
+                const noticeKeys = {
+                  delete: 'batchDeleted',
+                  archive: 'batchArchived',
+                  restore: 'batchRestored',
+                  pin: 'batchPinned',
+                  unpin: 'batchUnpinned',
+                }
+                setActionNotice(tf(noticeKeys[action], { count: succeeded.length }) + evicted)
+                const updated = Array.isArray(data.updated) ? data.updated : []
+                const updatedById = new Map(updated.map(item => [item.id, item]))
+                const currentId = detail && detail.id
+                if (action === 'delete') {
+                  if (currentId && doneIds.has(currentId)) closeEditor()
+                } else if (currentId && updatedById.has(currentId)) {
+                  const patch = updatedById.get(currentId)
+                  setDetail(previous => (previous && previous.id === patch.id ? { ...previous, ...patch } : previous))
+                  if (action === 'pin' || action === 'unpin') {
+                    setDraft(previous => ({ ...previous, pinned: patch.pinned === true }))
+                  }
+                }
+                await refreshMemoryData()
+                if (workspaceRef.current !== wsId) return
+              }
+              if (failed.length > 0) {
+                const first = failed[0] || {}
+                const reason = first.message || first.code || ''
+                setActionError(tf('batchFailed', { ok: succeeded.length, failed: failed.length, reason }) + evicted)
+              }
+            } catch (caught) {
+              if (workspaceRef.current === wsId) setActionError(caught?.message || String(caught))
+            } finally {
+              if (workspaceRef.current === wsId) setBusyAction('')
             }
           }
 
@@ -962,12 +1100,14 @@ window.__ModuleLoader__.load({
           }
 
           function renderEditor() {
-            if (detailLoading) return h('div', { style: s.note }, t('detailLoading'))
-            if (!isNew && !detail) return h('div', { style: s.note }, t('editorEmpty'))
+            if (!isNew && !detail) {
+              return h('div', { style: s.note }, detailLoading ? t('detailLoading') : t('editorEmpty'))
+            }
             const archived = !isNew && detail && detail.state === 'archived'
-            const disabled = busyAction !== ''
+            const disabled = busyAction !== '' || detailLoading
             const busyLabel = key => (busyAction ? t('working') : t(key))
             return h('div', { style: s.columnWide },
+              detailLoading && h('div', { style: s.note }, t('detailLoading')),
               h('div', { style: s.listHeader },
                 h('h4', { style: s.subheading }, isNew ? t('detailHeadingNew') : t('detailHeading')),
                 !isNew && detail && h('span', { style: { ...s.badge, ...(archived ? {} : {}) } }, typeLabel(detail.type)),
@@ -1071,9 +1211,36 @@ window.__ModuleLoader__.load({
 
           function renderMemoryBrowser() {
             const allSelected = listMemories.length > 0 && listMemories.every(memory => selected.has(memory.id))
+            const batchDisabled = busyAction !== '' || selected.size === 0
+            const batchBar = workspace && listMemories.length > 0 && h('div', { style: s.batchBar },
+              h('span', { style: { ...s.hint, marginTop: 0, marginBottom: 6 } }, tf('batchHint', { count: selected.size })),
+              h('div', { style: s.batchButtons },
+                [['archive', 'batchArchive'], ['restore', 'batchRestore'], ['pin', 'batchPin'], ['unpin', 'batchUnpin']].map(([action, key]) =>
+                  h('button', {
+                    key: action,
+                    type: 'button',
+                    style: { ...s.button, opacity: batchDisabled ? 0.55 : 1 },
+                    disabled: batchDisabled,
+                    onClick: () => { void runBatch(action) },
+                  }, busyAction === `batch:${action}` ? t('working') : tf(key, { count: selected.size })),
+                ),
+                h('button', {
+                  type: 'button',
+                  style: { ...s.button, opacity: batchDisabled ? 0.55 : 1 },
+                  disabled: batchDisabled,
+                  onClick: exportSelected,
+                }, busyAction === 'export' ? t('exporting') : tf('batchExport', { count: selected.size })),
+                h('button', {
+                  type: 'button',
+                  style: { ...s.button, ...s.danger, opacity: batchDisabled ? 0.55 : 1 },
+                  disabled: batchDisabled,
+                  onClick: () => { void runBatch('delete') },
+                }, busyAction === 'batch:delete' ? t('working') : tf('batchDelete', { count: selected.size })),
+              ),
+            )
             const listHeading = h('div', { style: s.listHeader },
               h('h4', { style: s.subheading }, tf('listHeading', { total: listLoaded ? listInfo.total : 0 })),
-              h('span', { style: s.hint }, tf('selectedCount', { count: selected.size })),
+              h('span', { style: s.hint }, listLoading && listLoaded ? `${tf('selectedCount', { count: selected.size })} · ${t('listLoading')}` : tf('selectedCount', { count: selected.size })),
             )
             let listBody
             if (!workspaceId) {
@@ -1082,8 +1249,6 @@ window.__ModuleLoader__.load({
               listBody = h('div', { style: s.note }, t('listLoading'))
             } else if (listError) {
               listBody = h('div', { style: s.error }, listError)
-            } else if (listLoading) {
-              listBody = h('div', { style: s.note }, t('listLoading'))
             } else if (listMemories.length === 0) {
               listBody = h('div', { style: s.note }, query ? t('listNoResult') : t('listEmpty'))
             } else {
@@ -1098,7 +1263,7 @@ window.__ModuleLoader__.load({
                   h('span', {}, t('selectAll')),
                 ),
                 listMemories.map(memory => {
-                  const active = !isNew && detail && detail.id === memory.id
+                  const active = !isNew && ((detail && detail.id === memory.id) || pendingDetailId === memory.id)
                   return h('div', { key: memory.id, style: { ...s.item, ...(active ? s.itemActive : {}) } },
                     h('input', {
                       type: 'checkbox',
@@ -1110,7 +1275,8 @@ window.__ModuleLoader__.load({
                     }),
                     h('button', {
                       type: 'button',
-                      style: s.itemMain,
+                      style: { ...s.itemMain, opacity: busyAction !== '' ? 0.6 : 1 },
+                      disabled: busyAction !== '',
                       onClick: () => openMemory(memory.id),
                     },
                       h('div', { style: s.itemTitleRow },
@@ -1230,6 +1396,7 @@ window.__ModuleLoader__.load({
               workspace && h('div', { style: s.split },
                 h('div', { style: s.column },
                   listHeading,
+                  batchBar,
                   listBody,
                 ),
                 renderEditor(),

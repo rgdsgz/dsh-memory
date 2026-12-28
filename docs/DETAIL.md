@@ -253,8 +253,13 @@ session-model reranking and the selectable custom API source. Version 0.4.0
 hides archived/deleted memories from all assistant tools, prompts, semantic
 candidates and automatic summaries, and blocks automatic-summary recitation
 loops (manual-save turns, pure `memory_*` lookup turns, recall questions,
-archived/unknown ids and archived-title revival). These are covered by 35
-automated tests in `test/memory.test.js` and `test/features.test.js`.
+archived/unknown ids and archived-title revival). Version 0.5.0 adds batch
+actions in the settings memory browser (archive, restore, pin, unpin, delete,
+and export selected) through `POST /api/rgdsgz/dsh-memory/memories/batch`,
+with per-item results, partial failures, capacity-aware restore and workspace
+isolation, and fixes UI flicker and stale-response races when switching
+memories or workspaces. These are covered by 38 automated tests in
+`test/memory.test.js` and `test/features.test.js`.
 
 Validated against DSH Desktop `0.4.0-rc.1` on 2026-12-27 in an isolated
 `desktop` profile (separate DSH_HOME, real DSH Web shell): the Settings → 记忆

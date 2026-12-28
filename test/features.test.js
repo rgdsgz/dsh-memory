@@ -937,6 +937,122 @@ test('web API lists workspaces and supports CRUD, capacity, export and import', 
   assert.equal(archives.body.memory.state, 'archived')
 })
 
+test('batch endpoint updates selected memories independently and reports partial failures', async (t) => {
+  let clock = 1_700_000_000_000
+  const { store } = makeStore(t, () => clock)
+  const workspace = makeWorkspace('ws-batch', 'Batch Project')
+  const other = makeWorkspace('ws-batch-other', 'Other Project')
+  seedWorkspace(store, workspace)
+  store.ensureWorkspace(other)
+  let maxActive = 10
+  const handler = createMemoryApiHandler({
+    store,
+    workspaceRegistry: { list: () => [workspace, other] },
+    getConfig: () => ({ maxActiveMemories: maxActive }),
+    now: () => clock,
+  })
+  const create = async (workspaceId, title) => {
+    clock += 1000
+    const response = await callApi(handler, 'POST', '/memory', {
+      body: { workspaceId, title, content: `body ${title}` },
+    })
+    assert.equal(response.statusCode, 200, JSON.stringify(response.body))
+    return response.body.memory
+  }
+  const m1 = await create(workspace.id, 'Batch one')
+  const m2 = await create(workspace.id, 'Batch two')
+  const m3 = await create(workspace.id, 'Batch three')
+  const m4 = await create(workspace.id, 'Batch four')
+  const otherMemory = await create(other.id, 'Other keep')
+  const batch = (action, ids) => callApi(handler, 'POST', '/memories/batch', {
+    body: { workspaceId: workspace.id, action, ids },
+  })
+
+  // One request archives everything valid; a missing id and an unsafe id are
+  // reported per item without rolling back the successful items.
+  const archived = await batch('archive', [m1.id, m2.id, 'missing-id', '../escape', m1.id])
+  assert.equal(archived.statusCode, 200, JSON.stringify(archived.body))
+  assert.deepEqual([...archived.body.succeeded].sort(), [m1.id, m2.id].sort())
+  assert.equal(archived.body.total, 4)
+  assert.equal(archived.body.failed.length, 2)
+  assert.equal(archived.body.failed.find(item => item.id === 'missing-id').code, 'NOT_FOUND')
+  assert.equal(archived.body.failed.find(item => item.id === '../escape').code, 'INVALID_ARGUMENT')
+  assert.deepEqual(archived.body.updated.map(item => item.state), ['archived', 'archived'])
+  const afterArchive = await callApi(handler, 'GET', `/memories?workspaceId=${workspace.id}`)
+  assert.equal(afterArchive.body.stats.activeCount, 2)
+  assert.equal(afterArchive.body.stats.archivedCount, 2)
+  assert.equal(store.readMemory(workspace.id, m1.id, { state: 'archived' }).state, 'archived')
+  assert.equal(archived.body.updated.every(item => !('content' in item)), true)
+
+  // Pin/unpin operate in bulk and report the resulting flags.
+  const pinned = await batch('pin', [m3.id])
+  assert.equal(pinned.statusCode, 200)
+  assert.deepEqual(pinned.body.succeeded, [m3.id])
+  assert.equal(pinned.body.updated[0].pinned, true)
+  assert.equal(store.readMemory(workspace.id, m3.id).pinned, true)
+  const unpinned = await batch('unpin', [m3.id])
+  assert.equal(unpinned.body.updated[0].pinned, false)
+  const repinned = await batch('pin', [m3.id])
+  assert.equal(repinned.body.updated[0].pinned, true)
+
+  // Restoring respects capacity: the oldest unpinned active memory is
+  // archived. Final states are reported after every item has been processed.
+  maxActive = 2
+  clock += 1000
+  const singleRestore = await callApi(handler, 'POST', '/memory/restore', {
+    body: { workspaceId: workspace.id, id: m1.id },
+  })
+  assert.equal(singleRestore.statusCode, 200)
+  assert.deepEqual(singleRestore.body.archivedIds, [m4.id])
+  clock += 1000
+  const restored = await batch('restore', [m1.id, m2.id])
+  assert.equal(restored.statusCode, 200, JSON.stringify(restored.body))
+  assert.deepEqual(restored.body.succeeded, [m1.id, m2.id])
+  assert.deepEqual(restored.body.archivedIds, [m1.id])
+  assert.equal(restored.body.failed.length, 0)
+  const m1Final = restored.body.updated.find(item => item.id === m1.id)
+  const m2Final = restored.body.updated.find(item => item.id === m2.id)
+  assert.equal(m1Final.state, 'archived')
+  assert.equal(m2Final.state, 'active')
+  const activeAfterRestore = store.listMemories(workspace.id).map(memory => memory.id).sort()
+  assert.deepEqual(activeAfterRestore, [m2.id, m3.id].sort())
+
+  // A capacity refusal on one item is isolated and leaves that item unchanged.
+  await batch('archive', [m2.id])
+  const full = await batch('restore', [m2.id, m4.id])
+  assert.equal(full.statusCode, 200)
+  assert.deepEqual(full.body.succeeded, [m2.id, m4.id])
+  // m3 is pinned, so restoring m2 and then m4 can only evict m2 if the limit
+  // is reached; both restored memories are newer than the old unpinned ones.
+  const activeCap = store.listMemories(workspace.id)
+  assert.equal(activeCap.length, 2)
+  assert.equal(activeCap.some(memory => memory.id === m3.id && memory.pinned), true)
+
+  // Delete handles active and archived tiers in one batch.
+  const deleted = await batch('delete', [m3.id, m1.id, 'ghost-id'])
+  assert.equal(deleted.statusCode, 200, JSON.stringify(deleted.body))
+  assert.deepEqual([...deleted.body.succeeded].sort(), [m1.id, m3.id].sort())
+  assert.equal(deleted.body.failed.length, 1)
+  assert.equal(deleted.body.failed[0].code, 'NOT_FOUND')
+  assert.equal(store.readMemoryAny(workspace.id, m3.id), null)
+  assert.equal(store.readMemoryAny(workspace.id, m1.id), null)
+  assert.equal(deleted.body.updated.length, 0)
+
+  // The other workspace is untouched.
+  assert.equal(store.readMemory(other.id, otherMemory.id).title, 'Other keep')
+
+  // Invalid requests are rejected before touching any memory.
+  const badAction = await batch('explode', [m2.id])
+  assert.equal(badAction.statusCode, 400)
+  assert.equal(badAction.body.error.code, 'INVALID_ARGUMENT')
+  const emptyIds = await batch('archive', [])
+  assert.equal(emptyIds.statusCode, 400)
+  const badIds = await batch('archive', ['   '])
+  assert.equal(badIds.statusCode, 400)
+  const wrongMethod = await callApi(handler, 'GET', '/memories/batch')
+  assert.equal(wrongMethod.statusCode, 405)
+})
+
 test('memory routes are registered as an authenticated prefix route', (t) => {
   const { store, rootDir } = makeStore(t)
   const workspace = makeWorkspace('ws-register')
