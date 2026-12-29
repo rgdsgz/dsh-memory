@@ -15,7 +15,7 @@
   - 手动刷新与每 15 秒自动刷新不重放入场动画、不丢失选中 / 搜索 / 筛选 / 排序；大聚合浮层与徽标不再溢出面板。宽度 ≤ 860px 时图表与列表改为上下排列。
 - **设置页与仪表盘的工作区选择支持按名称搜索**：两个页面的工作区选择改为可搜索的组合框，按工作区名称、路径或 id 过滤（不区分大小写），支持键盘上下移动、Home/End、Enter 选择、Esc 关闭，含 ARIA combobox / listbox 语义。
 - **文档与预览图**：README 新增「界面预览」一节，仓库 [`docs/preview/`](docs/preview/) 附上取自真实 DSH Desktop 界面的 6 张预览截图。
-- **测试**：自动化测试从 40 项增至 **88 项**。新增 `test/workspace-picker.test.js`（基于无依赖渲染 harness 的工作区选择器交互测试）、`test/dashboard-interaction.test.js`（仪表盘纯函数、聚合、浮层上限、筛选 / 排序 / 选中切换与样式注入的回归断言）与 `test/helpers/render-harness.js`。
+- **测试**：自动化测试从 40 项增至 **88 项**。新增 `test/workspace-picker.test.js`（基于无依赖渲染 harness 的工作区选择器交互测试）、`test/dashboard-interaction.test.js`（仪表盘纯函数、聚合、浮层上限、筛选 / 排序 / 选中切换与样式注入的回归断言）与 `test/helpers/client-harness.mjs`。
 - **实机验证**：在 DSH Desktop `0.4.0-rc.1`（`desktop` profile，本地 link 加载）真实界面复核了设置页 / 仪表盘工作区搜索、聚合浮层（×26）、点击整组选中与取消、类型筛选与计数、标题搜索、排序、手动刷新保留状态、键盘 Home / Enter / Esc 以及曲线坐标浮层。
 
 ### English summary (0.6.2)

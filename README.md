@@ -713,7 +713,7 @@ node --check client.js
 - `lib/summarizer.js`：通过 `ctx.llm` 调用当前会话模型并写回记忆（先结算、只提供活跃索引 / 记忆，跳过手动保存、纯记忆查询与纯回忆问句回合，拒绝归档 / 未知 id 与归档标题）。
 - `lib/tools.js`：四个记忆工具的定义；入口结算，search 命中 / read / save 更新触发 `markReviewed`。
 - `client.js`：设置页 UI（自动摘要、记忆周期与复习、语义检索配置、记忆仪表盘、可搜索的工作区选择器、新建 / 关闭记忆按钮、记忆浏览器、导出导入；中英双语）。
-- `test/memory.test.js`、`test/features.test.js`：核心存储、Web API、遗忘曲线与设置页测试；`test/workspace-picker.test.js`：工作区选择器交互测试；`test/dashboard-interaction.test.js`：仪表盘纯函数与交互回归测试；`test/helpers/render-harness.js`：无依赖的轻量 DOM 渲染 harness。当前共 88 项测试。
+- `test/memory.test.js`、`test/features.test.js`：核心存储、Web API、遗忘曲线与设置页测试；`test/workspace-picker.test.js`：工作区选择器交互测试；`test/dashboard-interaction.test.js`：仪表盘纯函数与交互回归测试；`test/helpers/client-harness.mjs`：无依赖的轻量 DOM 渲染 harness。当前共 88 项测试。
 - [docs/DETAIL.md](docs/DETAIL.md)：英文简要设计说明。
 
 验证记录（2026-12-26，DSH Desktop `0.3.0-rc.5`，0.1.x 版本）：
