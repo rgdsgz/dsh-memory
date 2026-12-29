@@ -2,6 +2,18 @@
 
 本文件记录 `@rgdsgz/dsh-memory` 的用户可见变更。版本号遵循语义化版本。
 
+## 0.6.3 — 2026-12-30
+
+### 新增与变更
+
+- **兼容 DSH Desktop `0.4.0-rc.2`**：评估后无需针对性功能改动（rc.2 升级指南只涉及新文本文件默认权限 `0644`，本插件自行写入 Markdown，不调用 `ctx.fs.writeText`）。
+- **兼容范围**：`engines.dsh` 从 `>=0.3.0-rc.5 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0` 更新为 `>=0.3.0-rc.5 <0.4.0-0 || >=0.4.0-rc.2 <0.5.0-0`。0.6.2 的范围本身已包含 `0.4.0-rc.2`；本次把 0.4 预发布下限提升到已验证的 `0.4.0-rc.2`，不再声明兼容 `0.4.0-rc.1`，仍覆盖后续全部 `0.4.x`（含预发布）。
+- **验证**：88 项自动化测试全部通过；在真实 DSH Desktop `0.4.0-rc.2`（`desktop` profile，npm 安装的 0.6.2）复核了设置页、仪表盘、工作区按名称搜索与工作区数据加载。
+
+### English summary (0.6.3)
+
+Version 0.6.3 is a DSH Desktop `0.4.0-rc.2` compatibility release. No functional changes were required: the only rc.2 upgrade note covers default `0644` permissions for new text files written through DSH / `ctx.fs.writeText`, which this plugin does not use. The declared `engines.dsh` range now reads `>=0.3.0-rc.5 <0.4.0-0 || >=0.4.0-rc.2 <0.5.0-0`: it already covered `0.4.0-rc.2` semantically, and now raises the 0.4 prerelease baseline to the verified `0.4.0-rc.2` (dropping the `0.4.0-rc.1` declaration while still covering all later 0.4.x releases). All 88 tests pass, and the settings page, dashboard, workspace name search and workspace data loading were re-verified in the real DSH Desktop `0.4.0-rc.2`.
+
 ## 0.6.2 — 2026-12-30
 
 ### 新增与变更

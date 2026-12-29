@@ -466,6 +466,15 @@ search in both pages, the ×26 cluster tooltip, click selection and cancel,
 type filtering with counts, title search, sorting, manual refresh preserving
 state, keyboard Home/Enter/Esc and the coordinate tooltip.
 
+Version 0.6.3 is a compatibility metadata release for DSH Desktop `0.4.0-rc.2`.
+No functional changes were required: the 0.4.0 prerelease range already matched
+`0.4.0-rc.2`, the rc.2 upgrade guide lists only a new-file-permission change
+that does not affect this plugin (it does not use `ctx.fs.writeText`), and the
+settings page, dashboard and workspace picker were re-verified in the real DSH
+Desktop `0.4.0-rc.2` UI while the 88-test suite still passes. This release
+raises the declared 0.4 prerelease baseline from `0.4.0-rc.1` to `0.4.0-rc.2`:
+`>=0.3.0-rc.5 <0.4.0-0 || >=0.4.0-rc.2 <0.5.0-0`.
+
 Validated against DSH Desktop `0.4.0-rc.1` on 2026-12-27 in an isolated
 `desktop` profile (separate DSH_HOME, real DSH Web shell): the Settings → 记忆
 category registers and renders the plugin page; the memory browser lists
