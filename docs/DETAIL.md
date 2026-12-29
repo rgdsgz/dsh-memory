@@ -210,6 +210,9 @@ The **Settings → Memory** page combines:
   API key with keep/replace/clear semantics);
 - the memory browser (workspace selector, state/type filters, search, create,
   edit, pin, archive, restore, delete, select for export);
+- both the memory browser and dashboard workspace selectors are searchable
+  comboboxes filtering by title, path or id (case-insensitive), with keyboard
+  navigation and ARIA combobox / listbox semantics;
 - export path/selection controls and the import file picker with conflict
   policy.
 
@@ -443,6 +446,25 @@ tests, including workspace-filter assertions (selected workspace, empty
 workspace, unknown workspace `NOT_FOUND`) and static DOM assertions for the
 workspace selector, hover tooltip, guide lines and removal on `mouseleave`.
 These 0.6.1 UI changes have not been reviewed in the real DSH Desktop UI yet.
+
+Version 0.6.2 upgrades the dashboard interactions: coincident points merge into
+`×N` clusters with bounded rich tooltips (up to 5 members plus a remaining
+count), hovering a point or a list card highlights the other side and scrolls
+the list to the card, clicking a point or card locks the selection (with a
+selection bar and Esc / blank-click cancellation), keyboard navigation
+(arrows, Home/End, Enter/Space, Esc) works on the chart, and the list supports
+title search, type chips with counts, pinned-only filter and four sort orders
+(`urgency` default, `weightDesc`, `updated`, `title`). Manual and 15-second
+auto refresh keep selection, filters, sort and scroll without replaying
+entrance animations. Both the settings browser and the dashboard workspace
+selectors are searchable comboboxes. The README gains an interface preview
+section with six real-UI screenshots in `docs/preview/`. The automated suite now
+has **88** passing tests, including the new `test/workspace-picker.test.js`,
+`test/dashboard-interaction.test.js` and a dependency-free render harness.
+The 0.6.2 UI was reviewed in the real DSH Desktop `0.4.0-rc.1` UI: workspace
+search in both pages, the ×26 cluster tooltip, click selection and cancel,
+type filtering with counts, title search, sorting, manual refresh preserving
+state, keyboard Home/Enter/Esc and the coordinate tooltip.
 
 Validated against DSH Desktop `0.4.0-rc.1` on 2026-12-27 in an isolated
 `desktop` profile (separate DSH_HOME, real DSH Web shell): the Settings → 记忆

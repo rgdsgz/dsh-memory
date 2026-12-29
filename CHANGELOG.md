@@ -2,6 +2,26 @@
 
 本文件记录 `@rgdsgz/dsh-memory` 的用户可见变更。版本号遵循语义化版本。
 
+## 0.6.2 — 2026-12-30
+
+### 新增与变更
+
+- **记忆仪表盘交互升级**：
+  - 同一位置的重合圆点合并为 `×N` 聚合点；悬停显示该位置最多 5 条记忆的标题、权重与类型（超出显示「另有 N 条」），点击整组选中。
+  - 曲线与右侧列表双向联动：悬停圆点 / 聚合点或列表卡片时另一侧同步高亮，列表自动滚动到对应卡片；悬停曲线空白处仍显示时间坐标与权重坐标。
+  - 点击圆点、聚合点或列表卡片锁定选中（支持把单条加入 / 移出已选整组）；图表下方出现选中条，可再次点击、按 Esc、点击空白处或「取消选中」取消。
+  - 键盘导航：Tab 聚焦曲线后 ←/→ 移动时间坐标（Shift 步进更大）、↑/↓ 在记忆间跳转、Home/End 到首尾、Enter/Space 选中、Esc 取消。
+  - 列表搜索、类型筛选（含计数）、仅看固定与四种排序（「最快到期」默认、「权重从高到低」、「最近更新」、「标题」）；筛选生效时显示「显示 N / 总数 条」与「清除筛选」。
+  - 手动刷新与每 15 秒自动刷新不重放入场动画、不丢失选中 / 搜索 / 筛选 / 排序；大聚合浮层与徽标不再溢出面板。宽度 ≤ 860px 时图表与列表改为上下排列。
+- **设置页与仪表盘的工作区选择支持按名称搜索**：两个页面的工作区选择改为可搜索的组合框，按工作区名称、路径或 id 过滤（不区分大小写），支持键盘上下移动、Home/End、Enter 选择、Esc 关闭，含 ARIA combobox / listbox 语义。
+- **文档与预览图**：README 新增「界面预览」一节，仓库 [`docs/preview/`](docs/preview/) 附上取自真实 DSH Desktop 界面的 6 张预览截图。
+- **测试**：自动化测试从 40 项增至 **88 项**。新增 `test/workspace-picker.test.js`（基于无依赖渲染 harness 的工作区选择器交互测试）、`test/dashboard-interaction.test.js`（仪表盘纯函数、聚合、浮层上限、筛选 / 排序 / 选中切换与样式注入的回归断言）与 `test/helpers/render-harness.js`。
+- **实机验证**：在 DSH Desktop `0.4.0-rc.1`（`desktop` profile，本地 link 加载）真实界面复核了设置页 / 仪表盘工作区搜索、聚合浮层（×26）、点击整组选中与取消、类型筛选与计数、标题搜索、排序、手动刷新保留状态、键盘 Home / Enter / Esc 以及曲线坐标浮层。
+
+### English summary (0.6.2)
+
+Version 0.6.2 upgrades the memory dashboard interactions: coincident points merge into `×N` clusters with rich bounded tooltips (up to 5 rows plus a remaining count), chart and list hover linkage, click-to-select locking with a selection bar, keyboard navigation, title search, type chips with counts, pinned-only filter, four sort orders, and 15-second / manual refresh that preserves state without replaying entrance animations. Both the settings page and dashboard workspace selectors become searchable comboboxes filtering by title, path or id with keyboard and ARIA support. README gains an interface preview section with six real-UI screenshots under `docs/preview/`. The automated suite grows from 40 to 88 tests.
+
 ## 0.6.1 — 2026-12-29
 
 ### 新增与变更
