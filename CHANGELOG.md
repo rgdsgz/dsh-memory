@@ -2,6 +2,20 @@
 
 本文件记录 `@rgdsgz/dsh-memory` 的用户可见变更。版本号遵循语义化版本。
 
+## 0.6.1 — 2026-12-29
+
+### 新增与变更
+
+- **记忆仪表盘改版**：仪表盘不再直接铺开全部工作区。进入后先在工作区下拉框中选择一个项目，再只展示该项目的统计、衰减曲线与活跃记忆列表；未选择时显示引导提示。所有工作区仍通过一次 `GET /dashboard` 返回，但页面只显示选中的工作区；轮询与「刷新仪表盘」只请求当前选中的 `workspaceId`。
+- **仪表盘视觉与交互优化**：使用 DSH 主题色重绘仪表盘卡片、渐变面积图、光晕与入场/绘制动效，支持 `prefers-reduced-motion`；固定记忆保留醒目光环。
+- **曲线悬停坐标**：鼠标在曲线上移动时显示悬停点的时间坐标（按当前生效周期换算）与权重坐标，并绘制参考线与高亮点；鼠标移出曲线后提示消失。
+- **`/dashboard` 支持按工作区过滤**：`GET /api/rgdsgz/dsh-memory/dashboard?workspaceId=<id>` 只返回指定工作区（仍做到期结算并校验访问权限）；未知工作区返回 `NOT_FOUND`。不传 `workspaceId` 仍返回全部工作区，保持兼容。
+- **测试**：测试套件增至 40 项，新增仪表盘工作区过滤、空选择与悬停 tooltip DOM 断言，以及原生 select/option 主题样式计数断言。
+
+### English summary (0.6.1)
+
+Version 0.6.1 redesigns the memory dashboard to require selecting one workspace before showing its stats, decay curve and active memories, refreshes the dashboard visuals with theme-aware styling and motion, and adds a pointer tooltip showing the hovered time and weight coordinates on the curve. `GET /dashboard?workspaceId=<id>` now filters the payload to one workspace while keeping the unfiltered response for compatibility. Test suite: 40 passing tests.
+
 ## 0.6.0 — 2026-12-29
 
 ### 新增与变更

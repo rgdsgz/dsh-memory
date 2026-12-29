@@ -340,6 +340,18 @@ test('short verification cycle works in seconds and the dashboard reports per-pr
   assert.equal(empty.memories.length, 0)
   assert.equal(empty.averageWeight, null)
 
+  const filteredDash = await callApi(handler, 'GET', `/dashboard?workspaceId=${encodeURIComponent(workspace.id)}`)
+  assert.equal(filteredDash.statusCode, 200, JSON.stringify(filteredDash.body))
+  assert.equal(filteredDash.body.workspaces.length, 1)
+  assert.equal(filteredDash.body.workspaces[0].id, workspace.id)
+  const emptyDash = await callApi(handler, 'GET', `/dashboard?workspaceId=${encodeURIComponent(emptyWorkspace.id)}`)
+  assert.equal(emptyDash.statusCode, 200, JSON.stringify(emptyDash.body))
+  assert.equal(emptyDash.body.workspaces.length, 1)
+  assert.equal(emptyDash.body.workspaces[0].id, emptyWorkspace.id)
+  const missingDash = await callApi(handler, 'GET', '/dashboard?workspaceId=missing-workspace')
+  assert.equal(missingDash.statusCode, 404)
+  assert.equal(missingDash.body.error.code, 'NOT_FOUND')
+
   clock += 10_000
   const later = await callApi(handler, 'GET', '/dashboard')
   const laterProject = later.body.workspaces.find(item => item.id === workspace.id)

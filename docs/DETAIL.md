@@ -4,7 +4,7 @@ DSH Memory gives each DSH Desktop **workspace** a local, durable memory that
 its sessions can read and update, plus a settings page where the user can
 manage memories and copy selected memories to another machine.
 
-Current version: **0.6.0** (`package.json`), licensed **GPL-3.0-only**.
+Current version: **0.6.1** (`package.json`), licensed **GPL-3.0-only**.
 
 ## How it works
 
@@ -264,7 +264,13 @@ handler calls `store.settleExpiredMemories(workspaceId, { cycleDays, cycleMs })`
 }
 ```
 
-`GET /api/rgdsgz/dsh-memory/dashboard` returns the read-only dashboard payload:
+`GET /api/rgdsgz/dsh-memory/dashboard` returns the read-only dashboard payload.
+The optional `?workspaceId=<id>` query parameter filters the response to that
+workspace only (the workspace must resolve through the workspace registry and
+store; an unknown id returns `404` with `error.code: "NOT_FOUND"`). The client
+always sends the selected workspace id and unselects when that workspace
+disappears. Omitting `workspaceId` keeps returning every visible workspace for
+backward compatibility. Each request settles expiry before reading the payload:
 
 ```json
 {
@@ -313,18 +319,22 @@ handler calls `store.settleExpiredMemories(workspaceId, { cycleDays, cycleMs })`
 - `averageWeight` (per workspace) is the mean `weight` of unpinned active
   memories rounded to 4 decimals, or `null` when there are none; it excludes
   pinned memories. `generatedAt` is an ISO timestamp.
-- The client (`client.js`) renders this as the **Memory dashboard**: a summary
-  grid (projects with memory, active memories, pinned memories, average
-  decaying weight across projects), and one card per project with stats, an
-  SVG forgetting curve (weight 100% at write time to 0% at cycle end, grid at
-  0/25/50/75/100%), one dot per active memory at its `(position, weight)`
-  colored by type (`project`, `reference`, `feedback`, other), larger dots for
-  pinned memories, and a list showing title, type, pinned badge, weight bar,
-  weight percentage and either remaining time (from `remainingMs`) or the
-  pinned label. The legend shows the day cycle or the verification cycle in
-  seconds plus the review-back fraction. The dashboard polls `GET /dashboard`
-  every 15 seconds while open and has a manual Refresh button; the endpoint is
-  read-only and does not count as a review.
+- The client (`client.js`) renders this as the **Memory dashboard**: a workspace
+  selector first (nothing is loaded or charted until a workspace is chosen),
+  four summary cards for the selected workspace (active memories, average
+  decaying weight, pinned memories, archived memories), and a main panel with
+  an SVG forgetting curve (weight 100% at write time to 0% at cycle end,
+  0/50/100% horizontal reference lines, a time axis expressed in the effective
+  cycle duration) plus one dot per active memory at its `(position, weight)`,
+  colored by type (`project`, `reference`, `feedback`, other) with a halo for
+  pinned memories. A pointer tooltip on the plot shows the hovered time and
+  weight coordinates with a highlighted dot and guide lines, and disappears on
+  `mouseleave`. The right-hand list shows title, type, pinned badge, weight
+  percentage and either remaining time (from `remainingMs`) or the pinned
+  label. The legend shows the day cycle or the verification cycle in seconds
+  plus the review-back fraction. While open with a selection, the dashboard
+  polls `GET /dashboard?workspaceId=<id>` every 15 seconds and has a manual
+  Refresh button; the endpoint is read-only and does not count as a review.
 
 Automatic summaries skip turns that called `memory_save` (including
 `memory_save_*`), turns whose tool calls are exclusively `memory_*` lookups, and
@@ -423,6 +433,16 @@ verification cycle, and `/dashboard` output fields (retention, `effectiveCycleMs
 `position`/`weight`/`remainingMs`, pinned handling, and weight decreasing after
 the clock advances). The 0.6.0 settings page, dashboard and forgetting flow
 have not been re-verified in the real DSH Desktop UI.
+
+Version 0.6.1 redesigns the Memory dashboard so it requires choosing a
+workspace first, switches to theme-aware card/gradient/motion styling, and adds
+hover time/weight coordinates on the forgetting curve. The `/dashboard` route
+accepts `?workspaceId=<id>` for a single-workspace payload and keeps the
+unfiltered form for compatibility. The automated suite now has **40** passing
+tests, including workspace-filter assertions (selected workspace, empty
+workspace, unknown workspace `NOT_FOUND`) and static DOM assertions for the
+workspace selector, hover tooltip, guide lines and removal on `mouseleave`.
+These 0.6.1 UI changes have not been reviewed in the real DSH Desktop UI yet.
 
 Validated against DSH Desktop `0.4.0-rc.1` on 2026-12-27 in an isolated
 `desktop` profile (separate DSH_HOME, real DSH Web shell): the Settings → 记忆

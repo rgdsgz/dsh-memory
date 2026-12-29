@@ -104,6 +104,89 @@ window.__ModuleLoader__.load({
       background: 'var(--dsw-alias-bg-layer-3, Canvas)',
     }
 
+    // Dashboard-only presentation. Everything is scoped under .dshm-dash so
+    // the rest of the settings page keeps its plain, compact DSH look.
+    const DASHBOARD_CSS = `
+      @keyframes dshmAurora { 0%, 100% { transform: translate3d(-8%, -6%, 0) scale(1); } 50% { transform: translate3d(7%, 5%, 0) scale(1.16); } }
+      @keyframes dshmFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+      @keyframes dshmPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .42; transform: scale(.76); } }
+      @keyframes dshmDraw { from { stroke-dashoffset: 1400; } to { stroke-dashoffset: 0; } }
+      @keyframes dshmShimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
+      @keyframes dshmRise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+      @keyframes dshmSpin { to { transform: rotate(360deg); } }
+      .dshm-dash { position: relative; margin-top: 16px; color: inherit; font-variant-numeric: tabular-nums; }
+      .dshm-dash * { box-sizing: border-box; }
+      .dshm-dash-hero { position: relative; overflow: hidden; isolation: isolate; border: 1px solid rgba(129,140,248,.35); border-radius: 18px; padding: 22px 22px 18px; background: linear-gradient(135deg, rgba(76,61,180,.34), rgba(18,27,53,.55) 42%, rgba(11,56,73,.42) 100%); box-shadow: 0 18px 50px rgba(0,0,0,.22), inset 0 1px 0 rgba(255,255,255,.10); animation: dshmRise .45s ease-out both; }
+      .dshm-dash-hero::before, .dshm-dash-hero::after { content: ''; position: absolute; z-index: -1; width: 320px; height: 320px; border-radius: 999px; filter: blur(16px); pointer-events: none; opacity: .55; }
+      .dshm-dash-hero::before { top: -190px; left: -70px; background: radial-gradient(circle, #8b5cf6 0%, rgba(139,92,246,0) 68%); animation: dshmAurora 9s ease-in-out infinite; }
+      .dshm-dash-hero::after { right: -90px; bottom: -230px; background: radial-gradient(circle, #06b6d4 0%, rgba(6,182,212,0) 68%); animation: dshmAurora 11s ease-in-out -3s infinite reverse; }
+      .dshm-dash-hero-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+      .dshm-dash-kicker { display: inline-flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: rgba(224,231,255,.72); }
+      .dshm-dash-live { width: 8px; height: 8px; border-radius: 999px; background: #34d399; box-shadow: 0 0 0 4px rgba(52,211,153,.16), 0 0 16px rgba(52,211,153,.9); animation: dshmPulse 2.2s ease-in-out infinite; }
+      .dshm-dash-title { margin: 8px 0 4px; font-size: 24px; line-height: 1.2; font-weight: 750; letter-spacing: -.01em; background: linear-gradient(110deg, #f5f3ff 5%, #c4b5fd 38%, #67e8f9 72%, #6ee7b7 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+      .dshm-dash-sub { margin: 0; max-width: 680px; font-size: 13px; line-height: 1.6; color: rgba(226,232,240,.72); }
+      .dshm-dash-refresh { display: inline-flex; align-items: center; gap: 7px; padding: 8px 13px; border-radius: 999px; border: 1px solid rgba(165,180,252,.45); background: rgba(129,140,248,.16); color: #eef2ff; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; }
+      .dshm-dash-refresh:hover:not(:disabled) { transform: translateY(-1px); border-color: rgba(103,232,249,.7); box-shadow: 0 8px 24px rgba(56,189,248,.18); }
+      .dshm-dash-refresh:disabled { opacity: .62; cursor: progress; }
+      .dshm-dash-refresh-icon { display: inline-block; font-size: 14px; line-height: 1; }
+      .dshm-dash-refresh.is-loading .dshm-dash-refresh-icon { animation: dshmSpin .8s linear infinite; }
+      .dshm-dash-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 18px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(148,163,184,.26); background: rgba(15,23,42,.28); }
+      .dshm-dash-workspace-label { font-size: 12px; font-weight: 650; color: rgba(226,232,240,.82); white-space: nowrap; }
+      .dshm-dash-select { width: auto !important; min-width: 220px; max-width: 100%; flex: 1 1 260px; padding: 8px 11px !important; border-radius: 10px !important; border: 1px solid rgba(148,163,184,.42) !important; background: var(--dsw-alias-bg-layer-3, Canvas) !important; color: var(--dsw-alias-label-primary, CanvasText) !important; font: inherit; font-size: 13px; outline: none; transition: border-color .2s ease, box-shadow .2s ease; }
+      .dshm-dash-select:focus { border-color: rgba(103,232,249,.8) !important; box-shadow: 0 0 0 3px rgba(34,211,238,.13); }
+      .dshm-dash-meta { margin-left: auto; font-size: 11.5px; line-height: 1.55; color: rgba(203,213,225,.70); text-align: right; }
+      .dshm-dash-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+      .dshm-dash-stat { position: relative; overflow: hidden; border-radius: 13px; padding: 13px 14px; border: 1px solid rgba(148,163,184,.22); background: linear-gradient(145deg, rgba(99,102,241,.16), rgba(15,23,42,.30)); animation: dshmRise .5s ease-out both; transition: transform .2s ease, border-color .2s ease; }
+      .dshm-dash-stat:nth-child(2) { animation-delay: .05s; }
+      .dshm-dash-stat:nth-child(3) { animation-delay: .1s; }
+      .dshm-dash-stat:nth-child(4) { animation-delay: .15s; }
+      .dshm-dash-stat:hover { transform: translateY(-2px); border-color: rgba(165,180,252,.5); }
+      .dshm-dash-stat::after { content: ''; position: absolute; right: -22px; top: -26px; width: 86px; height: 86px; border-radius: 999px; background: radial-gradient(circle, var(--dshm-accent, #7c8cff), transparent 68%); opacity: .32; pointer-events: none; }
+      .dshm-dash-stat--violet { --dshm-accent: #8b5cf6; }
+      .dshm-dash-stat--cyan { --dshm-accent: #22d3ee; }
+      .dshm-dash-stat--emerald { --dshm-accent: #34d399; }
+      .dshm-dash-stat--amber { --dshm-accent: #fbbf24; }
+      .dshm-dash-stat-value { position: relative; z-index: 1; font-size: 24px; line-height: 1.15; font-weight: 760; color: #f8fafc; }
+      .dshm-dash-stat-label { position: relative; z-index: 1; margin-top: 4px; font-size: 11.5px; color: rgba(203,213,225,.72); }
+      .dshm-dash-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(260px, .8fr); gap: 14px; margin-top: 14px; align-items: start; }
+      @media (max-width: 820px) { .dshm-dash-grid { grid-template-columns: 1fr; } .dshm-dash-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+      .dshm-dash-panel { border-radius: 16px; border: 1px solid rgba(148,163,184,.24); background: linear-gradient(160deg, rgba(30,41,59,.52), rgba(2,6,23,.42)); box-shadow: 0 12px 34px rgba(0,0,0,.16), inset 0 1px 0 rgba(255,255,255,.05); padding: 16px; animation: dshmRise .55s ease-out both; }
+      .dshm-dash-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+      .dshm-dash-panel-title { margin: 0; font-size: 14px; font-weight: 680; color: #eef2ff; }
+      .dshm-dash-project { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+      .dshm-dash-project-name { font-size: 15px; font-weight: 700; color: #f1f5f9; }
+      .dshm-dash-project-path { width: 100%; font-size: 11.5px; color: rgba(148,163,184,.8); overflow-wrap: anywhere; }
+      .dshm-dash-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: 11px; line-height: 1.6; border: 1px solid rgba(148,163,184,.3); background: rgba(148,163,184,.1); color: rgba(226,232,240,.85); white-space: nowrap; }
+      .dshm-dash-chip--pinned { border-color: rgba(251,191,36,.45); background: rgba(251,191,36,.12); color: #fde68a; }
+      .dshm-dash-chart-wrap { position: relative; margin-top: 6px; }
+      .dshm-dash-chart { display: block; width: 100%; height: auto; overflow: visible; cursor: crosshair; margin-top: 4px; border-radius: 12px; background: radial-gradient(circle at 18% 8%, rgba(99,102,241,.12), transparent 46%), linear-gradient(180deg, rgba(15,23,42,.18), rgba(2,6,23,.6)); }
+      .dshm-dash-curve-line { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1400; stroke-dashoffset: 0; animation: dshmDraw 1.8s cubic-bezier(.2,.8,.2,1) both; }
+      .dshm-dash-dot { transition: r .2s ease; animation: dshmFloat 4.5s ease-in-out infinite; }
+      .dshm-dash-note { margin: 8px 0 0; font-size: 11.5px; line-height: 1.55; color: rgba(148,163,184,.86); }
+      .dshm-dash-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 10px; font-size: 11.5px; color: rgba(203,213,225,.8); }
+      .dshm-dash-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+      .dshm-dash-legend-dot { width: 8px; height: 8px; border-radius: 999px; box-shadow: 0 0 8px currentColor; }
+      .dshm-dash-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+      .dshm-dash-memory { position: relative; overflow: hidden; margin-top: 8px; padding: 11px 12px 10px 15px; border-radius: 12px; border: 1px solid rgba(148,163,184,.2); background: linear-gradient(120deg, rgba(30,41,59,.46), rgba(15,23,42,.34)); transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease; animation: dshmRise .45s ease-out both; }
+      .dshm-dash-memory::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--dshm-accent, #7c8cff); box-shadow: 0 0 16px var(--dshm-accent, #7c8cff); }
+      .dshm-dash-memory:hover { transform: translateX(2px); border-color: rgba(165,180,252,.48); box-shadow: 0 8px 22px rgba(15,23,42,.24); }
+      .dshm-dash-memory-title-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+      .dshm-dash-memory-title { font-size: 13.5px; font-weight: 660; color: #f1f5f9; overflow-wrap: anywhere; }
+      .dshm-dash-memory-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; font-size: 11.5px; color: rgba(148,163,184,.86); }
+      .dshm-dash-meter { position: relative; height: 8px; margin-top: 8px; border-radius: 999px; background: rgba(71,85,105,.45); overflow: hidden; }
+      .dshm-dash-meter-fill { position: relative; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--dshm-accent, #7c8cff), #67e8f9); box-shadow: 0 0 12px var(--dshm-accent, #7c8cff); transition: width .6s ease; overflow: hidden; }
+      .dshm-dash-meter-fill::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 20%, rgba(255,255,255,.32) 50%, transparent 80%); background-size: 200% 100%; animation: dshmShimmer 2.6s linear infinite; }
+      .dshm-dash-weight { font-weight: 700; color: #f8fafc; }
+      .dshm-dash-empty { margin-top: 14px; padding: 28px 18px; text-align: center; border-radius: 16px; border: 1px dashed rgba(148,163,184,.35); background: rgba(30,41,59,.24); color: rgba(203,213,225,.78); font-size: 13px; }
+      .dshm-dash-empty-icon { display: block; margin-bottom: 8px; font-size: 26px; opacity: .8; }
+      .dshm-dash-tip { position: absolute; z-index: 3; pointer-events: none; min-width: 128px; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(165,180,252,.45); background: rgba(10,15,32,.92); box-shadow: 0 8px 24px rgba(0,0,0,.3); color: #eef2ff; font-size: 11.5px; line-height: 1.55; white-space: nowrap; }
+      .dshm-dash-tip-time { color: #a5b4fc; }
+      .dshm-dash-tip-weight { color: #67e8f9; font-weight: 700; }
+      .dshm-dash-hover-line { stroke: rgba(165,180,252,.55); stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
+      .dshm-dash-hover-dot { pointer-events: none; filter: drop-shadow(0 0 6px rgba(103,232,249,.9)); }
+      @media (prefers-reduced-motion: reduce) { .dshm-dash, .dshm-dash * { animation: none !important; transition: none !important; } }
+    `
+
     const NS = 'dsh-memory'
     const ENTRY_ID = 'dsh-memory'
 
@@ -263,7 +346,15 @@ window.__ModuleLoader__.load({
         dashboardOpen: 'Memory dashboard',
         dashboardBack: 'Back to settings',
         dashboardTitle: 'Memory dashboard',
-        dashboardSubtitle: 'Active memories and forgetting curves across all projects (DSH workspaces). Each dot is one active memory; pinned memories stay at weight 100%.',
+        dashboardSubtitle: 'Choose a workspace first, then inspect its active memories and forgetting curve. Each dot is one active memory; pinned memories stay at 100% weight. The dashboard is read-only and never counts as a review.',
+        dashboardWorkspaceLabel: 'Workspace',
+        dashboardWorkspaceSelect: 'Select a workspace…',
+        dashboardEmptyPrompt: 'Select a workspace above to view its forgetting curve and active memories.',
+        dashboardSummaryArchived: 'Archived',
+        dashboardNoWorkspaces: 'No DSH workspace is available yet.',
+        dashboardLive: 'Live curve',
+        dashboardHoverTime: 'Time {time}',
+        dashboardHoverWeight: 'Weight {percent}%',
         dashboardLoading: 'Loading dashboard…',
         dashboardRefresh: 'Refresh',
         dashboardUpdated: 'Updated {time}',
@@ -447,7 +538,15 @@ window.__ModuleLoader__.load({
         dashboardOpen: '记忆仪表盘',
         dashboardBack: '返回设置',
         dashboardTitle: '记忆仪表盘',
-        dashboardSubtitle: '汇总所有项目（DSH 工作区）的活跃记忆与遗忘曲线情况。每个点代表一条活跃记忆；固定记忆始终保持 100% 权重。',
+        dashboardSubtitle: '先选择一个工作区，再查看该工作区的活跃记忆与遗忘曲线。每个点代表一条活跃记忆；固定记忆始终保持 100% 权重。仪表盘只读，不会算作复习。',
+        dashboardWorkspaceLabel: '工作区',
+        dashboardWorkspaceSelect: '请选择工作区…',
+        dashboardEmptyPrompt: '先在上方选择一个工作区，再查看它的遗忘曲线和活跃记忆。',
+        dashboardSummaryArchived: '已归档',
+        dashboardNoWorkspaces: '暂无可选的 DSH 工作区。',
+        dashboardLive: '实时曲线',
+        dashboardHoverTime: '时间坐标：{time}',
+        dashboardHoverWeight: '权重坐标：{percent}%',
         dashboardLoading: '正在加载仪表盘…',
         dashboardRefresh: '刷新仪表盘',
         dashboardUpdated: '更新于 {time}',
@@ -598,6 +697,8 @@ window.__ModuleLoader__.load({
           const [dashboardLoading, setDashboardLoading] = useState(false)
           const [dashboardError, setDashboardError] = useState('')
           const [dashboardTick, setDashboardTick] = useState(0)
+          const [dashboardWorkspaceId, setDashboardWorkspaceId] = useState('')
+          const [curveHover, setCurveHover] = useState(null)
 
           const [stateFilter, setStateFilter] = useState('all')
           const [typeFilter, setTypeFilter] = useState('all')
@@ -666,6 +767,7 @@ window.__ModuleLoader__.load({
               if (seq !== wsLoadSeqRef.current) return
               const list = Array.isArray(data.workspaces) ? data.workspaces : []
               setWorkspaces(list)
+              setDashboardWorkspaceId(previous => (previous && list.some(item => item.id === previous) ? previous : ''))
               setApiMeta({ retention: data.retention || {}, embedding: data.embedding || null, semantic: data.semantic || null })
               setWorkspaceId(previous => {
                 // Keep the user's current selection if it still exists; a
@@ -688,11 +790,16 @@ window.__ModuleLoader__.load({
           }, [])
 
           useEffect(() => {
-            if (view !== 'dashboard') return undefined
+            if (view !== 'dashboard' || !dashboardWorkspaceId) {
+              setDashboard(null)
+              setDashboardLoading(false)
+              setDashboardError('')
+              return undefined
+            }
             let cancelled = false
             setDashboardLoading(true)
             setDashboardError('')
-            requestJson('/dashboard')
+            requestJson(`/dashboard?workspaceId=${encodeURIComponent(dashboardWorkspaceId)}`)
               .then(data => {
                 if (cancelled) return
                 setDashboard(data)
@@ -705,13 +812,13 @@ window.__ModuleLoader__.load({
                 if (!cancelled) setDashboardLoading(false)
               })
             return () => { cancelled = true }
-          }, [view, dashboardTick])
+          }, [view, dashboardTick, dashboardWorkspaceId])
 
           useEffect(() => {
-            if (view !== 'dashboard') return undefined
+            if (view !== 'dashboard' || !dashboardWorkspaceId) return undefined
             const timer = window.setInterval(() => setDashboardTick(value => value + 1), 15000)
             return () => window.clearInterval(timer)
-          }, [view])
+          }, [view, dashboardWorkspaceId])
 
           // Switching workspaces resets per-workspace UI state.
           useEffect(() => {
@@ -1645,7 +1752,7 @@ window.__ModuleLoader__.load({
             )
           }
 
-          const DASHBOARD_TYPE_COLORS = { project: '#5b9cf6', reference: '#3fb27f', feedback: '#d9a03a', other: '#9aa0a6' }
+          const DASHBOARD_TYPE_COLORS = { project: '#818cf8', reference: '#34d399', feedback: '#fbbf24', other: '#94a3b8' }
 
           function curveWeight(position) {
             const x = Math.min(1, Math.max(0, Number(position) || 0))
@@ -1675,16 +1782,18 @@ window.__ModuleLoader__.load({
             return String(type || '')
           }
 
-          function renderCurve(memories) {
-            const plotLeft = 44
-            const plotRight = 352
-            const plotTop = 10
-            const plotBottom = 108
+          function renderCurve(memories, cycleMs) {
+            const chartWidth = 600
+            const chartHeight = 282
+            const plotLeft = 58
+            const plotRight = 588
+            const plotTop = 18
+            const plotBottom = 232
             const plotWidth = plotRight - plotLeft
             const plotHeight = plotBottom - plotTop
             const points = []
-            for (let index = 0; index <= 32; index += 1) {
-              const position = index / 32
+            for (let index = 0; index <= 64; index += 1) {
+              const position = index / 64
               const x = plotLeft + position * plotWidth
               const y = plotTop + (1 - curveWeight(position)) * plotHeight
               points.push(`${x.toFixed(2)},${y.toFixed(2)}`)
@@ -1697,62 +1806,117 @@ window.__ModuleLoader__.load({
                 x2: plotRight,
                 y1: y,
                 y2: y,
-                stroke: 'rgba(128,128,128,0.28)',
+                stroke: weight === 0 ? 'rgba(148,163,184,.28)' : 'rgba(148,163,184,.13)',
                 strokeWidth: 1,
-                strokeDasharray: weight === 0 || weight === 1 ? undefined : '3 3',
+                strokeDasharray: weight === 0 || weight === 1 ? undefined : '4 5',
               })
             })
-            return h('svg', {
-              viewBox: '0 0 360 128',
-              role: 'img',
-              'aria-label': t('dashboardCurveHeading'),
-              style: s.chart,
-            },
-              grid,
-              h('polyline', {
-                points: points.join(' '),
-                fill: 'none',
-                stroke: '#5b9cf6',
-                strokeWidth: 2,
-                strokeLinejoin: 'round',
-                strokeLinecap: 'round',
-              }),
-              [1, 0.5, 0].map(weight => h('text', {
-                key: `ylabel-${weight}`,
-                x: 4,
-                y: plotTop + (1 - weight) * plotHeight + 4,
-                fontSize: 10,
-                fill: 'currentColor',
-                opacity: 0.62,
-              }, `${Math.round(weight * 100)}%`)),
-              h('text', {
-                x: plotLeft,
-                y: 124,
-                fontSize: 10,
-                fill: 'currentColor',
-                opacity: 0.62,
-              }, t('dashboardCurveStart')),
-              h('text', {
-                x: plotRight,
-                y: 124,
-                textAnchor: 'end',
-                fontSize: 10,
-                fill: 'currentColor',
-                opacity: 0.62,
-              }, t('dashboardCurveEnd')),
-              memories.map(memory => {
-                const cx = plotLeft + (Number(memory.position) || 0) * plotWidth
-                const cy = plotTop + (1 - (Number(memory.weight) || 0)) * plotHeight
-                return h('circle', {
-                  key: memory.id,
-                  cx: cx.toFixed(2),
-                  cy: cy.toFixed(2),
-                  r: memory.pinned ? 5 : 4,
-                  fill: DASHBOARD_TYPE_COLORS[memory.type] || DASHBOARD_TYPE_COLORS.other,
-                  stroke: memory.pinned ? 'currentColor' : 'rgba(0,0,0,0.35)',
-                  strokeWidth: memory.pinned ? 1.5 : 1,
-                }, h('title', {}, `${memory.title} · ${tf('dashboardWeight', { percent: Math.round((Number(memory.weight) || 0) * 100) })}`))
-              }),
+            const xTicks = [0, 0.25, 0.5, 0.75, 1].map(position => {
+              const x = plotLeft + position * plotWidth
+              return h('text', {
+                key: `xtick-${position}`,
+                x,
+                y: plotBottom + 20,
+                textAnchor: position === 0 ? 'start' : position === 1 ? 'end' : 'middle',
+                fontSize: 10.5,
+                fill: '#94a3b8',
+              }, formatDuration(position * cycleMs))
+            })
+            const handleMove = event => {
+              const rect = event.currentTarget.getBoundingClientRect()
+              if (!rect.width) return
+              const pointerX = ((event.clientX - rect.left) / rect.width) * chartWidth
+              const position = Math.min(1, Math.max(0, (pointerX - plotLeft) / plotWidth))
+              setCurveHover({ position, weight: curveWeight(position) })
+            }
+            const hoverX = curveHover ? plotLeft + curveHover.position * plotWidth : 0
+            const hoverY = curveHover ? plotTop + (1 - curveHover.weight) * plotHeight : 0
+            const tipStyle = { left: `${(hoverX / chartWidth) * 100}%`, top: `${(hoverY / chartHeight) * 100}%` }
+            if (curveHover) {
+              const above = hoverY > 58
+              const leftSide = curveHover.position > 0.56
+              tipStyle.transform = `translate(${leftSide ? 'calc(-100% - 12px)' : '12px'}, ${above ? 'calc(-100% - 10px)' : '14px'})`
+            }
+            const areaPoints = `${plotLeft},${plotBottom} ${points.join(' ')} ${plotRight},${plotBottom}`
+            return h('div', { className: 'dshm-dash-chart-wrap' },
+              h('svg', {
+                viewBox: `0 0 ${chartWidth} ${chartHeight}`,
+                role: 'img',
+                'aria-label': t('dashboardCurveHeading'),
+                className: 'dshm-dash-chart',
+                onMouseMove: handleMove,
+                onMouseLeave: () => setCurveHover(null),
+              },
+                h('defs', null,
+                  h('linearGradient', { id: 'dshmCurveStroke', x1: '0', y1: '0', x2: '1', y2: '0' },
+                    h('stop', { offset: '0%', stopColor: '#8b5cf6' }),
+                    h('stop', { offset: '55%', stopColor: '#38bdf8' }),
+                    h('stop', { offset: '100%', stopColor: '#34d399' }),
+                  ),
+                  h('linearGradient', { id: 'dshmCurveFill', x1: '0', y1: '0', x2: '0', y2: '1' },
+                    h('stop', { offset: '0%', stopColor: 'rgba(99,102,241,.34)' }),
+                    h('stop', { offset: '100%', stopColor: 'rgba(56,189,248,0)' }),
+                  ),
+                ),
+                grid,
+                h('polygon', { points: areaPoints, fill: 'url(#dshmCurveFill)' }),
+                h('polyline', { points: points.join(' '), className: 'dshm-dash-curve-line', stroke: 'url(#dshmCurveStroke)' }),
+                [1, 0.5, 0].map(weight => h('text', {
+                  key: `ylabel-${weight}`,
+                  x: 4,
+                  y: plotTop + (1 - weight) * plotHeight + 4,
+                  fontSize: 10.5,
+                  fill: '#94a3b8',
+                }, `${Math.round(weight * 100)}%`)),
+                xTicks,
+                h('text', {
+                  x: plotLeft,
+                  y: plotBottom + 42,
+                  fontSize: 10.5,
+                  fill: '#94a3b8',
+                }, t('dashboardCurveStart')),
+                h('text', {
+                  x: plotRight,
+                  y: plotBottom + 42,
+                  textAnchor: 'end',
+                  fontSize: 10.5,
+                  fill: '#94a3b8',
+                }, t('dashboardCurveEnd')),
+                memories.map((memory, index) => {
+                  const cx = plotLeft + (Number(memory.position) || 0) * plotWidth
+                  const cy = plotTop + (1 - (Number(memory.weight) || 0)) * plotHeight
+                  const color = DASHBOARD_TYPE_COLORS[memory.type] || DASHBOARD_TYPE_COLORS.other
+                  return h('g', { key: memory.id },
+                    memory.pinned && h('circle', {
+                      cx: cx.toFixed(2),
+                      cy: cy.toFixed(2),
+                      r: 11,
+                      fill: 'none',
+                      stroke: 'rgba(251,191,36,.45)',
+                      strokeWidth: 1.2,
+                    }),
+                    h('circle', {
+                      cx: cx.toFixed(2),
+                      cy: cy.toFixed(2),
+                      r: memory.pinned ? 7 : 5.5,
+                      fill: color,
+                      stroke: 'rgba(8,15,30,.9)',
+                      strokeWidth: 1.5,
+                      className: 'dshm-dash-dot',
+                      style: { animationDelay: `${(index * 0.35).toFixed(2)}s` },
+                    }),
+                  )
+                }),
+                curveHover && h(React.Fragment, null,
+                  h('line', { x1: hoverX, x2: hoverX, y1: plotTop, y2: plotBottom, className: 'dshm-dash-hover-line' }),
+                  h('line', { x1: plotLeft, x2: hoverX, y1: hoverY, y2: hoverY, className: 'dshm-dash-hover-line' }),
+                  h('circle', { cx: hoverX, cy: hoverY, r: 5.5, fill: '#ecfeff', stroke: '#22d3ee', strokeWidth: 2, className: 'dshm-dash-hover-dot' }),
+                ),
+              ),
+              curveHover && h('div', { className: 'dshm-dash-tip', style: tipStyle },
+                h('div', { className: 'dshm-dash-tip-time' }, tf('dashboardHoverTime', { time: formatDuration(curveHover.position * cycleMs) })),
+                h('div', { className: 'dshm-dash-tip-weight' }, tf('dashboardHoverWeight', { percent: Math.round(curveHover.weight * 100) })),
+              ),
             )
           }
 
@@ -1763,106 +1927,163 @@ window.__ModuleLoader__.load({
             const verificationSeconds = Number(retention.verificationCycleSeconds) || 0
             const fraction = normalizeReviewBack(retention.reviewBackFraction)
             const fractionLabel = fraction === 1 / 8 ? t('retentionReviewEighth') : fraction === 1 / 3 ? t('retentionReviewThird') : t('retentionReviewQuarter')
-            const projects = data && Array.isArray(data.workspaces) ? data.workspaces : []
-            const projectsWithMemory = projects.filter(project => (Number(project.stats?.activeCount) + Number(project.stats?.archivedCount)) > 0)
-            const totalActive = projects.reduce((sum, project) => sum + Number(project.stats?.activeCount || 0), 0)
-            const totalPinned = projects.reduce((sum, project) => sum + Number(project.stats?.pinnedCount || 0), 0)
-            const decayingWeights = []
-            for (const project of projects) {
-              for (const memory of (project.memories || [])) {
-                if (!memory.pinned) decayingWeights.push(Number(memory.weight) || 0)
-              }
-            }
-            const averageWeight = decayingWeights.length > 0
+            const cycleMs = Number(retention.effectiveCycleMs) || (verificationSeconds > 0 ? verificationSeconds * 1000 : cycleDays * 86400000)
+            const selectedProject = data && Array.isArray(data.workspaces) && data.workspaces.length > 0 ? data.workspaces[0] : null
+            const stats = (selectedProject && selectedProject.stats) || {}
+            const memories = selectedProject && Array.isArray(selectedProject.memories) ? selectedProject.memories : []
+            const decayingWeights = memories.filter(memory => !memory.pinned).map(memory => Number(memory.weight) || 0)
+            const computedAverage = decayingWeights.length > 0
               ? decayingWeights.reduce((sum, weight) => sum + weight, 0) / decayingWeights.length
               : null
-            const summaryCard = (label, value) => h('div', { style: s.summaryCard },
-              h('div', { style: s.summaryValue }, value),
-              h('div', { style: s.summaryLabel }, label),
+            const averageWeight = selectedProject && selectedProject.averageWeight !== null && selectedProject.averageWeight !== undefined
+              ? Number(selectedProject.averageWeight)
+              : computedAverage
+            const totalActive = Number(stats.activeCount ?? memories.length)
+            const totalPinned = Number(stats.pinnedCount ?? memories.filter(memory => memory.pinned).length)
+            const archivedCount = Number(stats.archivedCount || 0)
+            const summaryCard = (label, value, tone, delay) => h('div', {
+              className: `dshm-dash-stat dshm-dash-stat--${tone}`,
+              style: { animationDelay: `${delay}s` },
+            },
+              h('div', { className: 'dshm-dash-stat-value' }, value),
+              h('div', { className: 'dshm-dash-stat-label' }, label),
             )
-            return h('div', null,
-              h('div', { style: s.card },
-                h('div', { style: { display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
-                  h('h3', { style: s.heading }, t('dashboardTitle')),
+            const legendDot = (color, label) => h('span', { key: label, className: 'dshm-dash-legend-item' },
+              h('span', { className: 'dshm-dash-legend-dot', style: { background: color, color } }),
+              label,
+            )
+            return h('div', { className: 'dshm-dash' },
+              h('style', null, DASHBOARD_CSS),
+              h('section', { className: 'dshm-dash-hero' },
+                h('div', { className: 'dshm-dash-hero-head' },
+                  h('div', { style: { minWidth: 0, flex: '1 1 360px' } },
+                    h('div', { className: 'dshm-dash-kicker' },
+                      h('span', { className: 'dshm-dash-live' }),
+                      t('dashboardLive'),
+                    ),
+                    h('h3', { className: 'dshm-dash-title' }, t('dashboardTitle')),
+                    h('p', { className: 'dshm-dash-sub' }, t('dashboardSubtitle')),
+                  ),
                   h('button', {
                     type: 'button',
-                    style: s.button,
-                    disabled: dashboardLoading,
+                    className: `dshm-dash-refresh${dashboardLoading ? ' is-loading' : ''}`,
+                    disabled: dashboardLoading || !dashboardWorkspaceId,
                     onClick: () => setDashboardTick(value => value + 1),
-                  }, t('dashboardRefresh')),
+                  },
+                    h('span', { className: 'dshm-dash-refresh-icon', 'aria-hidden': 'true' }, '↻'),
+                    t('dashboardRefresh'),
+                  ),
                 ),
-                h('p', { style: s.hint }, t('dashboardSubtitle')),
-                h('div', { style: s.metaLine },
-                  verificationSeconds > 0
-                    ? tf('dashboardVerificationLegend', { seconds: verificationSeconds, fraction: fractionLabel })
-                    : tf('dashboardCycleLegend', { days: cycleDays, fraction: fractionLabel }),
-                  data && data.generatedAt ? ` · ${tf('dashboardUpdated', { time: formatTime(data.generatedAt) })}` : '',
+                h('div', { className: 'dshm-dash-toolbar' },
+                  h('label', { className: 'dshm-dash-workspace-label', htmlFor: 'dshm-dash-workspace-select' }, t('dashboardWorkspaceLabel')),
+                  h('select', {
+                    id: 'dshm-dash-workspace-select',
+                    className: 'dshm-dash-select',
+                    value: dashboardWorkspaceId,
+                    style: selectStyle,
+                    onChange: event => {
+                      setCurveHover(null)
+                      setDashboard(null)
+                      setDashboardWorkspaceId(event.target.value)
+                    },
+                  },
+                    h('option', { value: '', style: optionStyle }, t('dashboardWorkspaceSelect')),
+                    workspaces.map(item => h('option', { key: item.id, value: item.id, style: optionStyle },
+                      item.title || item.path || item.id)),
+                  ),
+                  h('div', { className: 'dshm-dash-meta' },
+                    verificationSeconds > 0
+                      ? tf('dashboardVerificationLegend', { seconds: verificationSeconds, fraction: fractionLabel })
+                      : tf('dashboardCycleLegend', { days: cycleDays, fraction: fractionLabel }),
+                    data && data.generatedAt ? ` · ${tf('dashboardUpdated', { time: formatTime(data.generatedAt) })}` : '',
+                  ),
                 ),
-                dashboardLoading && !data && h('div', { style: s.note }, t('dashboardLoading')),
                 dashboardError && h('div', { style: s.error }, dashboardError),
-                data && h('div', { style: s.summaryGrid },
-                  summaryCard(t('dashboardSummaryProjects'), projectsWithMemory.length),
-                  summaryCard(t('dashboardSummaryActive'), totalActive),
-                  summaryCard(t('dashboardSummaryPinned'), totalPinned),
-                  summaryCard(t('dashboardSummaryAverage'), averageWeight === null ? '—' : `${Math.round(averageWeight * 100)}%`),
-                ),
               ),
-              data && projects.length === 0 && h('div', { style: s.card }, t('dashboardNoProjects')),
-              data && projects.map(project => {
-                const stats = project.stats || {}
-                const memories = Array.isArray(project.memories) ? project.memories : []
-                const avg = project.averageWeight === null || project.averageWeight === undefined
-                  ? '—'
-                  : `${Math.round(Number(project.averageWeight) * 100)}%`
-                return h('div', { key: project.id, style: s.card },
-                  h('div', { style: { display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start', flexWrap: 'wrap' } },
-                    h('div', { style: { minWidth: 0, flex: '1 1 280px' } },
-                      h('h3', { style: s.heading }, project.title || project.id),
-                      project.path && h('div', { style: s.metaLine }, project.path),
-                    ),
-                    project.detached && h('span', { style: s.badge }, t('detachedBadge')),
-                  ),
-                  h('div', { style: s.hint },
-                    tf('dashboardCounts', {
-                      active: stats.activeCount ?? memories.length,
-                      archived: stats.archivedCount ?? 0,
-                      pinned: stats.pinnedCount ?? 0,
-                      avg,
-                    }),
-                  ),
-                  h('h4', { style: s.subheading }, t('dashboardCurveHeading')),
-                  renderCurve(memories),
-                  h('div', { style: s.hint }, t('dashboardCurveNote')),
-                  memories.length === 0
-                    ? h('div', { style: s.note }, t('dashboardNoMemories'))
-                    : h(React.Fragment, null,
-                        h('h4', { style: s.subheading }, tf('dashboardListHeading', { count: memories.length })),
-                        memories.map(memory => {
-                          const percent = Math.round((Number(memory.weight) || 0) * 100)
-                          const color = DASHBOARD_TYPE_COLORS[memory.type] || DASHBOARD_TYPE_COLORS.other
-                          return h('div', { key: memory.id, style: s.memRow },
-                            h('div', { style: s.memRowHead },
-                              h('span', { style: s.itemTitle }, memory.title),
-                              h('span', { style: s.badge }, dashboardTypeName(memory.type)),
-                              memory.pinned && h('span', { style: s.badge }, t('dashboardPinned')),
-                            ),
-                            h('div', { style: s.meter },
-                              h('div', { style: { ...s.meterFill, width: `${Math.max(percent, 0)}%`, background: color } }),
-                            ),
-                            h('div', { style: s.metaLine },
-                              tf('dashboardWeight', { percent }),
-                              memory.pinned
-                                ? ` · ${t('dashboardPinned')}`
-                                : ` · ${tf('dashboardRemaining', { remaining: formatDuration(memory.remainingMs) })}`,
-                            ),
-                          )
-                        }),
+              !dashboardWorkspaceId
+                ? h('div', { className: 'dshm-dash-empty' },
+                    h('span', { className: 'dshm-dash-empty-icon' }, '◌'),
+                    workspaces.length === 0 ? t('dashboardNoWorkspaces') : t('dashboardEmptyPrompt'),
+                  )
+                : h(React.Fragment, null,
+                    dashboardLoading && !data && h('div', { className: 'dshm-dash-empty' }, t('dashboardLoading')),
+                    data && !selectedProject && h('div', { className: 'dshm-dash-empty' }, t('dashboardNoProjects')),
+                    data && selectedProject && h(React.Fragment, null,
+                      h('div', { className: 'dshm-dash-stats' },
+                        summaryCard(t('dashboardSummaryActive'), totalActive, 'violet', 0),
+                        summaryCard(t('dashboardSummaryAverage'), averageWeight === null ? '—' : `${Math.round(averageWeight * 100)}%`, 'cyan', 0.05),
+                        summaryCard(t('dashboardSummaryPinned'), totalPinned, 'amber', 0.1),
+                        summaryCard(t('dashboardSummaryArchived'), archivedCount, 'emerald', 0.15),
                       ),
-                  Number(stats.archivedCount || 0) > 0 && h('div', { style: s.hint },
-                    tf('dashboardArchivedNote', { count: stats.archivedCount }),
+                      h('div', { className: 'dshm-dash-grid' },
+                        h('div', { className: 'dshm-dash-panel' },
+                          h('div', { className: 'dshm-dash-panel-head' },
+                            h('h4', { className: 'dshm-dash-panel-title' }, t('dashboardCurveHeading')),
+                          ),
+                          renderCurve(memories, cycleMs),
+                          h('p', { className: 'dshm-dash-note' }, t('dashboardCurveNote')),
+                          h('div', { className: 'dshm-dash-legend' },
+                            legendDot(DASHBOARD_TYPE_COLORS.project, t('typeProject')),
+                            legendDot(DASHBOARD_TYPE_COLORS.reference, t('typeReference')),
+                            legendDot(DASHBOARD_TYPE_COLORS.feedback, t('typeFeedback')),
+                            legendDot('#fbbf24', t('dashboardPinned')),
+                          ),
+                        ),
+                        h('div', { className: 'dshm-dash-panel' },
+                          h('div', { className: 'dshm-dash-panel-head' },
+                            h('div', { className: 'dshm-dash-project' },
+                              h('span', { className: 'dshm-dash-project-name' }, selectedProject.title || selectedProject.id),
+                              selectedProject.detached && h('span', { className: 'dshm-dash-chip' }, t('detachedBadge')),
+                            ),
+                            selectedProject.path && h('span', { className: 'dshm-dash-project-path' }, selectedProject.path),
+                          ),
+                          h('div', { className: 'dshm-dash-list-head' },
+                            h('h4', { className: 'dshm-dash-panel-title' }, tf('dashboardListHeading', { count: memories.length })),
+                            h('span', { className: 'dshm-dash-chip' },
+                              tf('dashboardCounts', {
+                                active: totalActive,
+                                archived: archivedCount,
+                                pinned: totalPinned,
+                                avg: averageWeight === null ? '—' : `${Math.round(averageWeight * 100)}%`,
+                              }),
+                            ),
+                          ),
+                          memories.length === 0
+                            ? h('div', { className: 'dshm-dash-empty' },
+                                h('span', { className: 'dshm-dash-empty-icon' }, '◌'),
+                                t('dashboardNoMemories'),
+                              )
+                            : memories.map((memory, index) => {
+                                const percent = Math.round((Number(memory.weight) || 0) * 100)
+                                const color = DASHBOARD_TYPE_COLORS[memory.type] || DASHBOARD_TYPE_COLORS.other
+                                return h('div', {
+                                  key: memory.id,
+                                  className: 'dshm-dash-memory',
+                                  style: { '--dshm-accent': color, animationDelay: `${Math.min(index, 8) * 0.045}s` },
+                                },
+                                  h('div', { className: 'dshm-dash-memory-title-row' },
+                                    h('span', { className: 'dshm-dash-memory-title' }, memory.title),
+                                    h('span', { className: 'dshm-dash-chip' }, dashboardTypeName(memory.type)),
+                                    memory.pinned && h('span', { className: 'dshm-dash-chip dshm-dash-chip--pinned' }, t('dashboardPinned')),
+                                  ),
+                                  h('div', { className: 'dshm-dash-meter' },
+                                    h('div', { className: 'dshm-dash-meter-fill', style: { width: `${Math.max(percent, 0)}%` } }),
+                                  ),
+                                  h('div', { className: 'dshm-dash-memory-meta' },
+                                    h('span', { className: 'dshm-dash-weight' }, tf('dashboardWeight', { percent })),
+                                    memory.pinned
+                                      ? `· ${t('dashboardPinned')}`
+                                      : `· ${tf('dashboardRemaining', { remaining: formatDuration(memory.remainingMs) })}`,
+                                  ),
+                                )
+                              }),
+                          archivedCount > 0 && h('p', { className: 'dshm-dash-note' },
+                            tf('dashboardArchivedNote', { count: archivedCount }),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
-                )
-              }),
             )
           }
 
@@ -1876,7 +2097,10 @@ window.__ModuleLoader__.load({
                 h('button', {
                   type: 'button',
                   style: { ...s.button, ...(view === 'dashboard' ? s.dashboardButtonActive : {}) },
-                  onClick: () => setView(previous => previous === 'dashboard' ? 'settings' : 'dashboard'),
+                  onClick: () => {
+                    setCurveHover(null)
+                    setView(previous => previous === 'dashboard' ? 'settings' : 'dashboard')
+                  },
                 }, t(view === 'dashboard' ? 'dashboardBack' : 'dashboardOpen')),
               ),
             ),
