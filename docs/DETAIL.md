@@ -4,6 +4,8 @@ DSH Memory gives each DSH Desktop **workspace** a local, durable memory that
 its sessions can read and update, plus a settings page where the user can
 manage memories and copy selected memories to another machine.
 
+Current version: **0.6.0** (`package.json`), licensed **GPL-3.0-only**.
+
 ## How it works
 
 - On first load the plugin records an installation boundary in
@@ -28,7 +30,7 @@ manage memories and copy selected memories to another machine.
 
 ```
 storages/dsh-memory/
-  state.json                          installation boundary + per-session cursors
+  state.json                          installation boundary, per-session cursors, retention epoch
   exports/                            default directory for exported JSON bundles
   workspaces/<workspaceId>/
     workspace.json                    DSH workspace id, path, title
@@ -36,10 +38,11 @@ storages/dsh-memory/
       MEMORY.md                       generated active index injected into the prompt
       <id>.md                         one active Markdown memory note per file
     archive/
-      <id>.md                         archived memories (user-managed in Settings only)
+      <id>.md                         archived memories (expired or manually archived; restored in Settings only)
     index/
       entries.json                    generated metadata index
       embeddings.json                 optional vector cache keyed by content hash
+      forgetting.json                 per-memory curve position and anchor timestamp
 ```
 
 Each memory file is a small Markdown document with YAML frontmatter
@@ -49,31 +52,60 @@ truth; `MEMORY.md` and `entries.json` are rebuilt from the active files after
 every change. Writes use a temporary file and rename in the same directory.
 `embeddings.json` is derived data and can be deleted at any time.
 
-## Capacity and archive tiers
+## Ebbinghaus forgetting curve and archive tiers
 
-Every workspace has an **active** tier (`memory/`, default limit 200, range
-1–5000 via `maxActiveMemories`) and an **archived** tier (`archive/`).
+Every workspace has an **active** tier (`memory/`) and an **archived** tier
+(`archive/`). The old count-based capacity limit was removed: a memory leaves
+the active tier when its forgetting curve reaches zero.
 
-- Creating, restoring, updating an archived id, automatic summary writes, and
-  imports that would exceed the active limit first archive the
-  least-recently-updated **unpinned** active memories until the limit fits.
-- Pinned memories are never archived automatically and are listed first in the
-  injected index.
-- If pinned memories occupy every slot and no room can be made, the write fails
-  before touching any file with `CAPACITY_REACHED`; no partial archive is left
-  behind.
-- `MEMORY.md` lists active memories only, so the injected prompt stays bounded
-  (~6000 characters). **Archived and deleted memories are invisible to the
-  assistant**: `memory_search`, `memory_read`, `memory_list`, `memory_save`,
+- The curve is always on (there is no enable switch). `memoryCycleDays` is the
+  full forgetting horizon and is one of 7, 14 (default) or 28 days. A memory
+  starts at normalized position `x = 0` (weight 1) when it is written or
+  restored, and reaches `x = 1` (weight 0) after the chosen cycle, at which
+  point it is archived automatically. The weight between endpoints follows
+  `(e^(-5x) - e^(-5)) / (1 - e^(-5))`, a normalized exponential Ebbinghaus
+  curve that reaches exactly zero at the end of the cycle.
+- `verificationCycleSeconds` is a **hidden verification/test-only** setting
+  (integer 10–600 seconds; `0`, the default, disables it). It is not exposed
+  in the settings UI; it is configured in the DSH profile's `cordis.patch.yml`
+  under the dsh-memory plugin `config`. When enabled it overrides
+  `memoryCycleDays`: `resolveMemoryCycleMs(config)` returns
+  `verificationCycleSeconds * 1000` instead of `memoryCycleDays * 86_400_000`.
+  Invalid or out-of-range values normalize to `0` at runtime, and 0 restores the
+  day-based cycle. Settings, the prompt/tools/summary paths, and the dashboard
+  all settle and report using the resolved millisecond cycle (`cycleMs` takes
+  precedence over `cycleDays`).
+- `reviewBackFraction` is 1/8, 1/4 (default) or 1/3 of the cycle. Reviews move
+  a memory's position back along the curve by that fraction, clamped to zero.
+  A successful `memory_read`, a returned `memory_search` hit, and a
+  `memory_save` update count as reviews; creating, updating or restoring a
+  memory resets it to full weight. Automatic prompt injection, settings-page
+  browsing and failed or merely semantic candidate lookups are not reviews.
+- Pinned memories are never forgotten or auto-archived, and are listed first in
+  the injected index. Unpinning a memory gives it a fresh full-weight start
+  instead of immediately archiving it.
+- `MEMORY.md` lists active memories only, and is still bounded (~6000
+  characters) at prompt time. **Archived and deleted memories are invisible to
+  the assistant**: `memory_search`, `memory_read`, `memory_list`, `memory_save`,
   prompt injection, semantic candidates and automatic summaries all operate on
   active memories only. Passing an archived id to `memory_read` or
   `memory_save` is rejected, and a new memory with an archived memory's title
   is rejected. Only the user can restore an archived memory by clicking
-  Restore (or saving edits to it) in the settings page, which respects capacity.
-- Raising or lowering the limit does not retroactively archive existing
-  memories; it applies to the next write, restore, or import.
+  Restore (or saving edits to it) in the settings page; restoring resets its
+  forgetting curve to full weight.
+- Changing the memory cycle stretches or compresses remaining wall-clock time
+  for every active memory; it does not rewrite review history. Existing
+  memories from an older data directory start from the shared retention epoch
+  stored in `state.json`, while new writes start at the current time.
+- Archived memories (whether archived by expiry or manually) live only under
+  `$DSH_HOME/storages/dsh-memory/workspaces/<workspaceId>/archive/`; they are
+  never placed elsewhere and are never pruned automatically.
 - The archive is never pruned automatically. Disk usage therefore grows over
   time until the user deletes memories in the settings page.
+- `index/forgetting.json` holds per-memory `{ position, anchoredAt }` entries.
+  It is local state and is not included in exported JSON bundles; imported
+  active memories start at full weight, and imported archived memories stay
+  archived.
 
 ## Semantic search (optional)
 
@@ -130,7 +162,12 @@ configuration (sensitive field, never echoed back by the settings API).
   `state` parameter.
 - `memory_save` — add an active memory, or pass an existing active id to replace
   it. An archived id cannot be read, updated or restored; an archived memory's
-  title cannot be reused for a new memory. Supports `pinned`. Capacity rules apply.
+  title cannot be reused for a new memory. Supports `pinned`. There is no
+  active-memory count limit and no capacity eviction: `maxActiveMemories` and
+  the related eviction fields were removed. Updating an existing active memory
+  is treated as a review and resets it to full weight (position 0, anchored
+  now) rather than rolling back by a fraction; saving a new memory also starts
+  at full weight.
 
 The compact `MEMORY.md` index is injected as dynamic system-prompt context for
 eligible sessions. Full memory files are read on demand.
@@ -148,9 +185,10 @@ them to JSON at a user-chosen file or folder path (default:
 - Limits: 5000 memories per export/import, 32 MB / 16M characters per bundle.
 - Import validates the whole bundle first, then resolves conflicts by id or
   case-insensitive title; the user chooses `skip` (default) or `overwrite`.
-- Capacity is planned before writing: imported and existing memories compete
-  for active slots, the oldest unpinned are archived, and an impossible plan
-  (too many pinned) rejects the entire import without modifying the workspace.
+- There is no capacity planning and no count-based eviction. Importing first
+  settles expired memories for the target workspace; imported active memories
+  (new or overwritten into the active state) start at full weight at import
+  time, while imported archived memories stay archived and keep pin state.
 - The settings page runs the export/import through an authenticated DSH web
   route (`/api/rgdsgz/dsh-memory`, default `required` auth) using same-origin
   fetch. Export paths are resolved host-side; nothing is uploaded anywhere.
@@ -160,13 +198,24 @@ them to JSON at a user-chosen file or folder path (default:
 The **Settings → Memory** page combines:
 
 - the automatic-summarization switch (default on);
-- active memory limit (default 200, range 1–5000);
+- the memory cycle and review block: `memoryCycleDays` (7 / 14 / 28 days,
+  default 14) and `reviewBackFraction` (1/8, 1/4, 1/3 of a cycle, default 1/4),
+  both applied live; no count limit setting exists;
+- a hidden `verificationCycleSeconds` notice when the temporary verification
+  cycle is active (the field itself is not editable in the UI);
+- the **Memory dashboard** button in the top-right corner, which toggles a
+  read-only dashboard view (the same button reads Back to settings while the
+  dashboard is open);
 - optional semantic-search configuration (provider, base URL, model, timeout,
   API key with keep/replace/clear semantics);
 - the memory browser (workspace selector, state/type filters, search, create,
   edit, pin, archive, restore, delete, select for export);
 - export path/selection controls and the import file picker with conflict
   policy.
+
+The fixed 0.6.0 settings-page bug is the Create memory and Close buttons: the
+Create button in the list header opens a blank form in the editor column, and
+Close discards the draft and closes that form.
 
 Automatic summaries use the current session's model. The plugin takes the
 session's current provider and model selection (`agent.model.current()`) and
@@ -181,9 +230,101 @@ listing and manual saving never call a model. When `session-model` semantic
 search is enabled, `memory_search` sends the query and bounded candidate
 excerpts to the live session model through DSH; when `custom-api` is enabled it
 calls only the configured embeddings endpoint.
-Same-workspace summary jobs are queued; a summary that exceeds capacity may
-archive the oldest unpinned memories, which the UI reports when actions are
-initiated from the page.
+Same-workspace summary jobs are queued; automatic writes start at full
+forgetting weight, and settling expired memories moves them to the archive.
+
+## Web API and the memory dashboard
+
+All routes are served by the authenticated DSH web route
+`/api/rgdsgz/dsh-memory` (default `required` auth) from `createMemoryApiHandler`
+in `lib/web.js`. Existing routes: `GET /workspaces`, `GET /dashboard`,
+`GET /memories`, `POST /memories/batch`, `GET|POST /memory`,
+`POST /memory/update`, `POST /memory/delete`, `POST /memory/archive`,
+`POST /memory/restore`, `POST /memory/pin`, `POST /export`, `POST /import`.
+Responses are JSON `{ ok: true, ... }`; errors use `{ ok: false, error }`.
+
+Every request snapshots the plugin config once:
+`cycleDays = normalizeMemoryCycleDays(config.memoryCycleDays)` and
+`cycleMs = resolveMemoryCycleMs(config)`. `cycleMs` takes precedence, so when
+`verificationCycleSeconds` is active every route settles and computes
+forgetting with the second-based cycle. Before returning workspace data, the
+handler calls `store.settleExpiredMemories(workspaceId, { cycleDays, cycleMs })`.
+`GET /workspaces` and `GET /dashboard` also include the common config view:
+
+```json
+{
+  "retention": {
+    "memoryCycleDays": 14,
+    "reviewBackFraction": 0.25,
+    "verificationCycleSeconds": 0,
+    "effectiveCycleMs": 1209600000
+  },
+  "embedding": { "provider": "...", "model": "...", "configured": false, "status": "...", "reason": "..." },
+  "semantic": { "enabled": false, "mode": "session-model", "...": "..." }
+}
+```
+
+`GET /api/rgdsgz/dsh-memory/dashboard` returns the read-only dashboard payload:
+
+```json
+{
+  "ok": true,
+  "generatedAt": "2026-12-29T00:00:00.000Z",
+  "curve": { "timeConstants": 5 },
+  "retention": { "memoryCycleDays": 14, "reviewBackFraction": 0.25, "verificationCycleSeconds": 0, "effectiveCycleMs": 1209600000 },
+  "embedding": { "...": "..." },
+  "semantic": { "...": "..." },
+  "workspaces": [
+    {
+      "id": "<workspaceId>",
+      "title": "<title or null>",
+      "path": "<path or null>",
+      "detached": false,
+      "stats": { "activeCount": 3, "archivedCount": 1, "pinnedCount": 1, "...": "..." },
+      "averageWeight": 0.6123,
+      "memories": [
+        {
+          "id": "<memoryId>",
+          "title": "<title>",
+          "type": "project",
+          "pinned": false,
+          "weight": 0.6123,
+          "position": 0.3111,
+          "remainingMs": 1000,
+          "anchoredAt": 1700000000000,
+          "createdAt": "...",
+          "updatedAt": "..."
+        }
+      ]
+    }
+  ]
+}
+```
+
+- Each request first settles each workspace, so memories whose cycle has ended
+  are moved to the archive and are not returned in `memories` (they only count
+  in `stats.archivedCount`). `memories` contains active memories only.
+- `weight` and `position` come from `store.forgettingStatus(workspaceId,
+  { cycleDays, cycleMs })` and are rounded to 4 decimals; a pinned memory has
+  `weight: 1`, `position: 0` and `remainingMs: null`. Memories are sorted by
+  ascending `weight`, then title (zh-Hans-CN). Workspaces are sorted by
+  title/path (zh-Hans-CN) and may include a metadata-only workspace with an
+  empty `memories` array.
+- `averageWeight` (per workspace) is the mean `weight` of unpinned active
+  memories rounded to 4 decimals, or `null` when there are none; it excludes
+  pinned memories. `generatedAt` is an ISO timestamp.
+- The client (`client.js`) renders this as the **Memory dashboard**: a summary
+  grid (projects with memory, active memories, pinned memories, average
+  decaying weight across projects), and one card per project with stats, an
+  SVG forgetting curve (weight 100% at write time to 0% at cycle end, grid at
+  0/25/50/75/100%), one dot per active memory at its `(position, weight)`
+  colored by type (`project`, `reference`, `feedback`, other), larger dots for
+  pinned memories, and a list showing title, type, pinned badge, weight bar,
+  weight percentage and either remaining time (from `remainingMs`) or the
+  pinned label. The legend shows the day cycle or the verification cycle in
+  seconds plus the review-back fraction. The dashboard polls `GET /dashboard`
+  every 15 seconds while open and has a manual Refresh button; the endpoint is
+  read-only and does not count as a review.
 
 Automatic summaries skip turns that called `memory_save` (including
 `memory_save_*`), turns whose tool calls are exclusively `memory_*` lookups, and
@@ -263,8 +404,25 @@ each batch button is counted and enabled only for applicable memories, the
 client submits only those applicable ids, and success/failure feedback is
 rendered inside the batch toolbar (with `role="alert"` for failures) so it
 stays visible even when a batch empties the current list. These are covered
-by 38 automated tests in `test/memory.test.js` and `test/features.test.js`,
+by the then-38 automated tests in `test/memory.test.js` and `test/features.test.js`,
 plus real DSH Desktop UI verification of the batch flow and inline notices.
+
+Version 0.6.0 replaces the count-based capacity limit with the default
+Ebbinghaus forgetting curve above, adds the 7/14/28-day cycle and
+review-back fraction settings, removes `maxActiveMemories` and the stale
+capacity eviction fields from the tool and Web API output, adds the
+`/dashboard` route and the Memory dashboard UI, adds the hidden
+`verificationCycleSeconds` verification setting (10–600 seconds integer, 0
+off, overrides the day cycle), fixes the Create memory / Close buttons, and
+changes the project license to GPL-3.0-only. The automated suite now has **39**
+passing tests in `test/memory.test.js` and `test/features.test.js`; the new
+coverage includes `verificationCycleSeconds` defaults/range validation and
+`cycleMs` precedence, multi-second decay and review rollback under a short
+verification cycle, and `/dashboard` output fields (retention, `effectiveCycleMs`,
+`curve.timeConstants`, per-project stats, `averageWeight`, per-memory
+`position`/`weight`/`remainingMs`, pinned handling, and weight decreasing after
+the clock advances). The 0.6.0 settings page, dashboard and forgetting flow
+have not been re-verified in the real DSH Desktop UI.
 
 Validated against DSH Desktop `0.4.0-rc.1` on 2026-12-27 in an isolated
 `desktop` profile (separate DSH_HOME, real DSH Web shell): the Settings → 记忆
@@ -273,9 +431,9 @@ workspace memories, keyword search returns matches and the detail editor opens;
 selecting memories and exporting to a custom absolute path writes a JSON bundle;
 importing that bundle with the "skip" conflict policy reports 2 skipped and with
 "overwrite" reports 2 updated, with no console errors or failed requests.
-Capacity eviction, embedding fallback, cross-store transfer and cross-workspace
-import are covered by the automated tests; no two-machine end-to-end copy was
-performed.
+Forgetting and auto-archiving, review rollback, embedding fallback, cross-store
+transfer and cross-workspace import are covered by the automated tests; no
+two-machine end-to-end copy was performed.
 
 Version 0.3.0 was also checked in the real DSH Desktop UI on 2026-12-27: the
 plugin page reported version 0.3.0; semantic search was off by default, could be

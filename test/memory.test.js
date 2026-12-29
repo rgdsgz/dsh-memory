@@ -669,7 +669,8 @@ test('plugin config keeps session-model summaries with no custom chat endpoint',
   assert.equal('model' in config, false)
   assert.equal('embeddingBaseUrl' in config, true)
   assert.equal(config.embeddingProvider.get(), 'none')
-  assert.equal(config.maxActiveMemories.get(), 200)
+  assert.equal(config.memoryCycleDays.get(), 14)
+  assert.equal(config.reviewBackFraction.get(), 0.25)
 })
 
 test('summarizeSession asks the session LLM by default and advances the cursor after saving', async (t) => {
@@ -819,10 +820,10 @@ test('native select controls and option popups use opaque DSH theme colors', () 
   const clientSource = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
   assert.match(clientSource, /const selectStyle = \{[\s\S]*?color: 'var\(--dsw-alias-label-primary, CanvasText\)'[\s\S]*?background: 'var\(--dsw-alias-bg-layer-3, Canvas\)'/)
   assert.match(clientSource, /const optionStyle = \{[\s\S]*?color: 'var\(--dsw-alias-label-primary, CanvasText\)'[\s\S]*?background: 'var\(--dsw-alias-bg-layer-3, Canvas\)'/)
-  assert.equal((clientSource.match(/h\('select'/g) || []).length, 6)
-  assert.equal((clientSource.match(/style: selectStyle/g) || []).length, 6)
-  assert.equal((clientSource.match(/h\('option'/g) || []).length, 11)
-  assert.equal((clientSource.match(/style: optionStyle/g) || []).length, 11)
+  assert.equal((clientSource.match(/h\('select'/g) || []).length, 8)
+  assert.equal((clientSource.match(/style: selectStyle/g) || []).length, 8)
+  assert.equal((clientSource.match(/h\('option'/g) || []).length, 15)
+  assert.equal((clientSource.match(/style: optionStyle/g) || []).length, 15)
 })
 
 test('memory UI keeps the list and editor visible while switching memories', () => {
@@ -870,7 +871,7 @@ test('memory UI exposes batch actions and sends them through one endpoint', () =
   assert.match(clientSource, /unpin: selectedMemories\.filter\(memory => memory\.pinned === true\)/)
   assert.match(clientSource, /const count = applicable\[action\]\.length/)
   assert.match(clientSource, /const disabled = busyAction !== '' \|\| count === 0/)
-  assert.match(clientSource, /setBatchNotice\(tf\(noticeKeys\[action\], \{ count: succeeded\.length \}\) \+ evicted\)/)
+  assert.match(clientSource, /setBatchNotice\(tf\(noticeKeys\[action\], \{ count: succeeded\.length \}\)\)/)
   assert.match(clientSource, /setBatchError\(tf\('batchFailed'/)
   assert.match(clientSource, /role: 'group',\s*'aria-label': t\('batchGroupLabel'\)/)
   assert.match(clientSource, /role: batchError \? 'alert' : 'status'/)

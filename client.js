@@ -8,8 +8,15 @@ window.__ModuleLoader__.load({
     const API_PREFIX = '/api/rgdsgz/dsh-memory'
     const MAX_IMPORT_BYTES = 32 * 1024 * 1024
     const MEMORY_TYPES = ['project', 'reference', 'feedback']
-    const DEFAULT_MAX_ACTIVE = 200
+    const DEFAULT_MEMORY_CYCLE_DAYS = 14
+    const DEFAULT_REVIEW_BACK = 0.25
+    const MEMORY_CYCLE_OPTIONS = [7, 14, 28]
+    const REVIEW_BACK_OPTIONS = [1 / 8, 1 / 4, 1 / 3]
     const DEFAULT_TIMEOUT_MS = 20000
+    const normalizeReviewBack = value => {
+      const numeric = Number(value)
+      return REVIEW_BACK_OPTIONS.find(option => Math.abs(option - numeric) < 1e-9) ?? DEFAULT_REVIEW_BACK
+    }
 
     const styles = {
       page: { maxWidth: 1000, width: '100%', padding: '8px 4px 32px', boxSizing: 'border-box' },
@@ -72,6 +79,16 @@ window.__ModuleLoader__.load({
         fontSize: 11, lineHeight: 1.4, padding: '0 6px', border: '1px solid rgba(128,128,128,0.4)',
         borderRadius: 999, opacity: 0.9, whiteSpace: 'nowrap',
       },
+      dashboardButtonActive: { borderColor: 'rgba(80,140,255,0.75)', background: 'rgba(80,140,255,0.18)' },
+      summaryGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 8, marginTop: 12 },
+      summaryCard: { border: '1px solid rgba(128,128,128,0.28)', borderRadius: 8, padding: '10px 12px', background: 'rgba(128,128,128,0.05)' },
+      summaryValue: { fontSize: 22, fontWeight: 650, lineHeight: 1.2 },
+      summaryLabel: { fontSize: 11.5, opacity: 0.7, marginTop: 3 },
+      chart: { display: 'block', width: '100%', height: 'auto', marginTop: 10, border: '1px solid rgba(128,128,128,0.25)', borderRadius: 8, background: 'rgba(128,128,128,0.04)' },
+      memRow: { borderTop: '1px solid rgba(128,128,128,0.18)', padding: '8px 0', marginTop: 2 },
+      memRowHead: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
+      meter: { height: 7, borderRadius: 999, background: 'rgba(128,128,128,0.22)', overflow: 'hidden', marginTop: 6 },
+      meterFill: { height: '100%', borderRadius: 999 },
     }
 
     // Native select popups are painted by the browser outside the page surface.
@@ -101,9 +118,17 @@ window.__ModuleLoader__.load({
         modelNote: 'Automatic summaries use the current session’s model through DSH’s own LLM service. No API key needs to be configured here; manual saves do not call a model. Semantic search is off by default and configured below.',
         autoLabel: 'Automatically summarize new conversation',
         autoHint: 'Runs after each turn using the current session model. Changes apply to the next turn.',
-        capacityHeading: 'Active capacity',
-        capacityHint: 'When a workspace has more active memories than this limit, the least-recently-updated unpinned memories are moved to the archive automatically. Pinned memories are never archived automatically. Archived memories are hidden from assistant tools and the automatic memory index; they stay here for you to inspect, edit, restore, export or delete.',
-        capacityLabel: 'Active memory limit per workspace (1–5000)',
+        retentionHeading: 'Memory cycle and review',
+        retentionHint: 'Memories start decaying from the moment they are written. The selected cycle is the full forgetting horizon: weight starts at 1 and reaches 0 at the end of the cycle, when the memory is archived automatically. Reviewing a memory moves its point back along the curve by the chosen fraction of the cycle. Pinned memories are never forgotten. Archived memories are hidden from assistant tools and the automatic memory index; they stay here for you to inspect, edit, restore, export or delete.',
+        retentionCycleLabel: 'Memory cycle',
+        retentionCycle7: '7 days',
+        retentionCycle14: '14 days (default)',
+        retentionCycle28: '28 days',
+        retentionReviewLabel: 'Review rollback per hit',
+        retentionReviewEighth: '1/8 of the cycle',
+        retentionReviewQuarter: '1/4 of the cycle (default)',
+        retentionReviewThird: '1/3 of the cycle',
+        retentionReviewHint: 'A successful review moves the memory back along its curve by this fraction of the selected cycle. Reviews are memory_search hits returned to the assistant, memory_read calls, and memory_save updates; automatic prompt injection and settings-page browsing do not count.',
         embeddingHeading: 'Semantic search',
         embeddingNote: 'Off by default: when disabled, search only uses local keyword matching. When enabled, choose either the model currently selected in each session (through DSH, synced live) or a custom OpenAI-compatible embeddings API. With semantic search on, the query and candidate memory excerpts are sent to the selected model or API; with it off, nothing is sent.',
         semanticEnabledLabel: 'Enable semantic search',
@@ -132,7 +157,6 @@ window.__ModuleLoader__.load({
         loadingSettings: 'Loading settings…',
         unavailable: 'These settings are unavailable in the current profile.',
         readOnly: 'These settings are read-only in this window.',
-        errMaxActive: 'The active memory limit must be a whole number between 1 and 5000.',
         errTimeout: 'The semantic-search timeout must be between 1000 and 120000 ms.',
         errBaseUrl: 'The custom embedding API address must start with http:// or https://.',
         errModel: 'Enter an embedding model for the custom API.',
@@ -144,7 +168,7 @@ window.__ModuleLoader__.load({
         workspacesLabel: 'Workspace',
         noWorkspaces: 'No DSH workspace is available yet. Create or open a workspace first.',
         selectWorkspace: 'Select a workspace',
-        wsCounts: '{active} active / {max} · {archived} archived · {pinned} pinned',
+        wsCounts: '{active} active · {archived} archived · {pinned} pinned',
         detachedBadge: 'Not open in this profile',
         wsEmbeddingReady: 'Semantic search ready (custom API): {model}',
         wsEmbeddingDisabled: 'Semantic search is off; keyword search is used.',
@@ -211,7 +235,6 @@ window.__ModuleLoader__.load({
         memoryDeleted: 'Memory deleted. It is no longer available to assistant search.',
         memoryArchived: 'Memory archived. It is now hidden from assistant search; restore it here anytime.',
         memoryRestored: 'Memory restored.',
-        evictedSuffix: '{n} older unpinned memory(ies) were moved to the archive.',
         editorEmpty: 'Select a memory from the list, or create a new one.',
         detailLoading: 'Loading memory…',
 
@@ -225,7 +248,7 @@ window.__ModuleLoader__.load({
         exporting: 'Exporting…',
         exportedNotice: 'Exported {count} memory(ies) to: {path}',
         importTitle: 'Import an export file',
-        importNote: 'Conflicts (same id or same title) are skipped or overwritten as you choose. If the active tier exceeds its limit, the least-recently-updated unpinned memories are archived.',
+        importNote: 'Conflicts (same id or same title) are skipped or overwritten as you choose. Imported active memories start at full forgetting weight; imported archived memories stay archived.',
         importFileLabel: 'Export file (.json)',
         importFileNote: 'Choose a file exported by dsh-memory. Nothing is uploaded.',
         conflictLabel: 'On conflicts',
@@ -237,6 +260,37 @@ window.__ModuleLoader__.load({
         noFileSelected: 'Choose an export file first.',
         importFileReadFailed: 'The selected file could not be read.',
         errFileTooBig: 'The selected file is larger than 32 MB.',
+        dashboardOpen: 'Memory dashboard',
+        dashboardBack: 'Back to settings',
+        dashboardTitle: 'Memory dashboard',
+        dashboardSubtitle: 'Active memories and forgetting curves across all projects (DSH workspaces). Each dot is one active memory; pinned memories stay at weight 100%.',
+        dashboardLoading: 'Loading dashboard…',
+        dashboardRefresh: 'Refresh',
+        dashboardUpdated: 'Updated {time}',
+        dashboardSummaryProjects: 'Projects with memory',
+        dashboardSummaryActive: 'Active memories',
+        dashboardSummaryPinned: 'Pinned',
+        dashboardSummaryAverage: 'Average decaying weight',
+        dashboardCounts: 'Active {active} · Archived {archived} · Pinned {pinned} · Average decaying weight {avg}',
+        dashboardNoProjects: 'No workspaces with memory data yet.',
+        dashboardNoMemories: 'No active memories in this project.',
+        dashboardCurveHeading: 'Forgetting curve',
+        dashboardCurveNote: 'Weight descends from 100% at write time to 0 at the end of the cycle; each colored dot marks one memory.',
+        dashboardCurveStart: 'write',
+        dashboardCurveEnd: 'cycle end',
+        dashboardListHeading: 'Active memories ({count})',
+        dashboardPinned: 'Pinned · never forgotten',
+        dashboardRemaining: '{remaining} left',
+        dashboardWeight: 'Weight {percent}%',
+        dashboardArchivedNote: '{count} archived memories are not plotted on the curve.',
+        dashboardCycleLegend: 'Cycle {days} days · review rollback {fraction}',
+        dashboardVerificationLegend: 'Temporary verification cycle {seconds} seconds · review rollback {fraction}',
+        retentionVerificationActive: 'Temporary verification is active: the effective forgetting cycle is {seconds} seconds (configured in the plugin profile; 0 disables it).',
+        dashboardLoadFailed: 'Could not load the dashboard.',
+        unitDay: 'd',
+        unitHour: 'h',
+        unitMinute: 'm',
+        unitSecond: 's',
       },
       zh: {
         nav: '记忆',
@@ -248,9 +302,17 @@ window.__ModuleLoader__.load({
         modelNote: '自动摘要通过 DSH 的模型服务使用当前会话的模型，这里不需要填写 API Key；手动保存不调用模型。语义检索默认关闭，可在下方按需开启。',
         autoLabel: '自动总结新对话',
         autoHint: '每轮对话结束后用当前会话的模型自动总结，修改在下一轮生效。',
-        capacityHeading: '活跃记忆容量',
-        capacityHint: '当工作区的活跃记忆超过此上限时，最久未更新且未固定的记忆会自动移入归档区；固定记忆永远不会被自动归档。归档记忆不会提供给助手的记忆工具，也不会进入自动记忆索引；它们仍保留在设置页中，供你查看、编辑、恢复、导出或删除。',
-        capacityLabel: '每个工作区的活跃记忆上限（1–5000）',
+        retentionHeading: '记忆周期与复习',
+        retentionHint: '记忆从写入那一刻开始衰减。所选周期就是完整遗忘期限：权重从 1 开始，到周期结束时降为 0，记忆会自动移入归档区。复习会把该记忆在曲线上的位置往回移动所选周期的一个比例。固定记忆永不被自动遗忘。归档记忆不会提供给助手的记忆工具，也不会进入自动记忆索引；它们仍保留在设置页中，供你查看、编辑、恢复、导出或删除。',
+        retentionCycleLabel: '记忆周期',
+        retentionCycle7: '7 天',
+        retentionCycle14: '14 天（默认）',
+        retentionCycle28: '28 天',
+        retentionReviewLabel: '每次复习的回拨幅度',
+        retentionReviewEighth: '1/8 个周期',
+        retentionReviewQuarter: '1/4 个周期（默认）',
+        retentionReviewThird: '1/3 个周期',
+        retentionReviewHint: '成功复习会把记忆沿曲线往回移动所选周期的一个比例。计入复习的操作是：memory_search 最终返回给助手的命中、成功 memory_read，以及 memory_save 更新；系统提示自动注入和设置页浏览搜索不计入复习。',
         embeddingHeading: '语义检索',
         embeddingNote: '默认关闭；关闭时只使用本地关键词检索。开启后可选择“当前会话模型”（通过 DSH 调用并实时同步模型切换）或“自定义 API 模型与接口”（OpenAI 兼容的 Embeddings 服务）。开启后，搜索词和候选记忆片段会发送给所选模型或接口；关闭后不会发送。',
         semanticEnabledLabel: '启用语义检索',
@@ -279,7 +341,6 @@ window.__ModuleLoader__.load({
         loadingSettings: '正在读取设置…',
         unavailable: '当前配置中无法使用这些设置。',
         readOnly: '当前窗口中的设置为只读。',
-        errMaxActive: '活跃记忆上限必须是 1 到 5000 之间的整数。',
         errTimeout: '语义检索超时时间必须在 1000 到 120000 毫秒之间。',
         errBaseUrl: '自定义 Embedding 接口地址必须以 http:// 或 https:// 开头。',
         errModel: '请填写自定义 API 使用的 Embedding 模型。',
@@ -291,7 +352,7 @@ window.__ModuleLoader__.load({
         workspacesLabel: '工作区',
         noWorkspaces: '还没有可用的 DSH 工作区，请先创建或打开一个工作区。',
         selectWorkspace: '请选择工作区',
-        wsCounts: '活跃 {active} / {max} · 归档 {archived} · 固定 {pinned}',
+        wsCounts: '活跃 {active} · 已归档 {archived} · 固定 {pinned}',
         detachedBadge: '当前配置未打开',
         wsEmbeddingReady: '语义检索已就绪（自定义 API）：{model}',
         wsEmbeddingDisabled: '语义检索未启用，当前使用关键词检索。',
@@ -358,7 +419,6 @@ window.__ModuleLoader__.load({
         memoryDeleted: '记忆已删除，助手将无法再检索或回忆它。',
         memoryArchived: '记忆已归档。助手已无法检索到它；可在此处随时恢复或删除。',
         memoryRestored: '记忆已恢复。',
-        evictedSuffix: '已自动归档 {n} 条较久未更新且未固定的记忆。',
         editorEmpty: '从左侧列表选择一条记忆，或新建一条。',
         detailLoading: '正在读取记忆…',
 
@@ -372,7 +432,7 @@ window.__ModuleLoader__.load({
         exporting: '正在导出…',
         exportedNotice: '已导出 {count} 条记忆到：{path}',
         importTitle: '导入导出文件',
-        importNote: '遇到冲突（相同 ID 或相同标题）时按你的选择跳过或覆盖。导入后如果活跃记忆超过上限，最久未更新且未固定的记忆会被自动归档。',
+        importNote: '遇到冲突（相同 ID 或相同标题）时按你的选择跳过或覆盖。导入的活跃记忆从满权重开始计时；导入的归档记忆保持归档。',
         importFileLabel: '导出文件（.json）',
         importFileNote: '选择由 dsh-memory 导出的文件，文件内容不会上传到网络。',
         conflictLabel: '冲突处理',
@@ -384,6 +444,37 @@ window.__ModuleLoader__.load({
         noFileSelected: '请先选择导出文件。',
         importFileReadFailed: '读取所选文件失败。',
         errFileTooBig: '所选文件超过 32 MB。',
+        dashboardOpen: '记忆仪表盘',
+        dashboardBack: '返回设置',
+        dashboardTitle: '记忆仪表盘',
+        dashboardSubtitle: '汇总所有项目（DSH 工作区）的活跃记忆与遗忘曲线情况。每个点代表一条活跃记忆；固定记忆始终保持 100% 权重。',
+        dashboardLoading: '正在加载仪表盘…',
+        dashboardRefresh: '刷新仪表盘',
+        dashboardUpdated: '更新于 {time}',
+        dashboardSummaryProjects: '有记忆的项目',
+        dashboardSummaryActive: '活跃记忆',
+        dashboardSummaryPinned: '固定记忆',
+        dashboardSummaryAverage: '衰减记忆平均权重',
+        dashboardCounts: '活跃 {active} · 已归档 {archived} · 固定 {pinned} · 衰减记忆平均权重 {avg}',
+        dashboardNoProjects: '还没有包含记忆数据的工作区。',
+        dashboardNoMemories: '这个项目暂无活跃记忆。',
+        dashboardCurveHeading: '遗忘曲线',
+        dashboardCurveNote: '权重从写入时的 100% 随周期下降到周期结束的 0%；彩色圆点代表各条记忆。',
+        dashboardCurveStart: '写入',
+        dashboardCurveEnd: '周期结束',
+        dashboardListHeading: '活跃记忆（{count}）',
+        dashboardPinned: '已固定 · 永不遗忘',
+        dashboardRemaining: '剩余 {remaining}',
+        dashboardWeight: '权重 {percent}%',
+        dashboardArchivedNote: '已归档 {count} 条记忆，不在曲线上显示。',
+        dashboardCycleLegend: '周期 {days} 天 · 每次复习回拨 {fraction} 个周期',
+        dashboardVerificationLegend: '临时验证周期 {seconds} 秒 · 每次复习回拨 {fraction} 个周期',
+        retentionVerificationActive: '当前启用了临时验证：实际遗忘周期为 {seconds} 秒（在插件配置中设置；设为 0 可关闭）。',
+        dashboardLoadFailed: '无法加载仪表盘。',
+        unitDay: '天',
+        unitHour: '小时',
+        unitMinute: '分',
+        unitSecond: '秒',
       },
     }
 
@@ -481,7 +572,8 @@ window.__ModuleLoader__.load({
             : { status: 'unavailable' })
           const [settings, setSettings] = useState({
             autoSummarize: true,
-            maxActiveMemories: DEFAULT_MAX_ACTIVE,
+            memoryCycleDays: DEFAULT_MEMORY_CYCLE_DAYS,
+            reviewBackFraction: DEFAULT_REVIEW_BACK,
             semanticSearchEnabled: false,
             semanticSearchMode: 'session-model',
             embeddingProvider: 'none',
@@ -500,7 +592,12 @@ window.__ModuleLoader__.load({
           const [workspaceId, setWorkspaceId] = useState('')
           const [wsLoading, setWsLoading] = useState(true)
           const [wsError, setWsError] = useState('')
-          const [apiMeta, setApiMeta] = useState({ limits: {}, embedding: null, semantic: null })
+          const [apiMeta, setApiMeta] = useState({ retention: {}, embedding: null, semantic: null })
+          const [view, setView] = useState('settings')
+          const [dashboard, setDashboard] = useState(null)
+          const [dashboardLoading, setDashboardLoading] = useState(false)
+          const [dashboardError, setDashboardError] = useState('')
+          const [dashboardTick, setDashboardTick] = useState(0)
 
           const [stateFilter, setStateFilter] = useState('all')
           const [typeFilter, setTypeFilter] = useState('all')
@@ -540,11 +637,12 @@ window.__ModuleLoader__.load({
           useEffect(() => {
             if (snapshot.status !== 'ready' || !snapshot.value) return
             const value = snapshot.value
-            const maxActive = Number(value.maxActiveMemories)
+            const cycle = Number(value.memoryCycleDays)
             const timeout = Number(value.embeddingTimeoutMs)
             setSettings({
               autoSummarize: value.autoSummarize !== false,
-              maxActiveMemories: Number.isFinite(maxActive) && maxActive >= 1 ? Math.trunc(maxActive) : DEFAULT_MAX_ACTIVE,
+              memoryCycleDays: MEMORY_CYCLE_OPTIONS.includes(cycle) ? cycle : DEFAULT_MEMORY_CYCLE_DAYS,
+              reviewBackFraction: normalizeReviewBack(value.reviewBackFraction),
               semanticSearchEnabled: value.semanticSearchEnabled === true,
               semanticSearchMode: value.semanticSearchMode === 'custom-api' ? 'custom-api' : 'session-model',
               embeddingProvider: value.embeddingProvider === 'openai-compatible' ? 'openai-compatible' : 'none',
@@ -568,7 +666,7 @@ window.__ModuleLoader__.load({
               if (seq !== wsLoadSeqRef.current) return
               const list = Array.isArray(data.workspaces) ? data.workspaces : []
               setWorkspaces(list)
-              setApiMeta({ limits: data.limits || {}, embedding: data.embedding || null, semantic: data.semantic || null })
+              setApiMeta({ retention: data.retention || {}, embedding: data.embedding || null, semantic: data.semantic || null })
               setWorkspaceId(previous => {
                 // Keep the user's current selection if it still exists; a
                 // refresh started in another workspace must not switch back.
@@ -588,6 +686,32 @@ window.__ModuleLoader__.load({
           useEffect(() => {
             void loadWorkspaces()
           }, [])
+
+          useEffect(() => {
+            if (view !== 'dashboard') return undefined
+            let cancelled = false
+            setDashboardLoading(true)
+            setDashboardError('')
+            requestJson('/dashboard')
+              .then(data => {
+                if (cancelled) return
+                setDashboard(data)
+              })
+              .catch(caught => {
+                if (cancelled) return
+                setDashboardError(caught?.message || t('dashboardLoadFailed'))
+              })
+              .finally(() => {
+                if (!cancelled) setDashboardLoading(false)
+              })
+            return () => { cancelled = true }
+          }, [view, dashboardTick])
+
+          useEffect(() => {
+            if (view !== 'dashboard') return undefined
+            const timer = window.setInterval(() => setDashboardTick(value => value + 1), 15000)
+            return () => window.clearInterval(timer)
+          }, [view])
 
           // Switching workspaces resets per-workspace UI state.
           useEffect(() => {
@@ -689,11 +813,10 @@ window.__ModuleLoader__.load({
             if (saving) return
             setSettingsNotice('')
             setSettingsError('')
-            const maxActive = Number(settings.maxActiveMemories)
-            if (!Number.isInteger(maxActive) || maxActive < 1 || maxActive > 5000) {
-              setSettingsError(t('errMaxActive'))
-              return
-            }
+            const cycle = MEMORY_CYCLE_OPTIONS.includes(Number(settings.memoryCycleDays))
+              ? Number(settings.memoryCycleDays)
+              : DEFAULT_MEMORY_CYCLE_DAYS
+            const reviewBack = normalizeReviewBack(settings.reviewBackFraction)
             const timeout = Number(settings.embeddingTimeoutMs)
             if (!Number.isInteger(timeout) || timeout < 1000 || timeout > 120000) {
               setSettingsError(t('errTimeout'))
@@ -716,7 +839,8 @@ window.__ModuleLoader__.load({
               : 'none'
             const changes = [
               { op: 'set', path: ['autoSummarize'], value: Boolean(settings.autoSummarize) },
-              { op: 'set', path: ['maxActiveMemories'], value: maxActive },
+              { op: 'set', path: ['memoryCycleDays'], value: cycle },
+              { op: 'set', path: ['reviewBackFraction'], value: reviewBack },
               { op: 'set', path: ['semanticSearchEnabled'], value: semanticEnabled },
               { op: 'set', path: ['semanticSearchMode'], value: semanticMode },
               { op: 'set', path: ['embeddingProvider'], value: provider },
@@ -796,12 +920,6 @@ window.__ModuleLoader__.load({
             setDraft(previous => ({ ...previous, [key]: value }))
           }
 
-          function evictSuffix(ids) {
-            return Array.isArray(ids) && ids.length > 0
-              ? ` ${tf('evictedSuffix', { n: ids.length })}`
-              : ''
-          }
-
           async function saveMemory() {
             if (!workspaceId || busyAction) return
             const wsId = workspaceId
@@ -827,7 +945,7 @@ window.__ModuleLoader__.load({
               setDetail(data.memory)
               setDraft(draftFromMemory(data.memory))
               setIsNew(false)
-              setActionNotice((wasNew ? t('memoryCreated') : t('memorySaved')) + evictSuffix(data.archivedIds))
+              setActionNotice(wasNew ? t('memoryCreated') : t('memorySaved'))
               await refreshMemoryData()
             } catch (caught) {
               if (workspaceRef.current === wsId) setActionError(caught?.message || String(caught))
@@ -905,7 +1023,7 @@ window.__ModuleLoader__.load({
               if (workspaceRef.current !== wsId) return
               setDetail(data.memory)
               setDraft(draftFromMemory(data.memory))
-              setActionNotice(t('memoryRestored') + evictSuffix(data.archivedIds))
+              setActionNotice(t('memoryRestored'))
               await refreshMemoryData()
             } catch (caught) {
               if (workspaceRef.current === wsId) setActionError(caught?.message || String(caught))
@@ -1060,7 +1178,6 @@ window.__ModuleLoader__.load({
               const succeeded = Array.isArray(data.succeeded) ? data.succeeded : []
               const failed = Array.isArray(data.failed) ? data.failed : []
               const doneIds = new Set(succeeded)
-              const evicted = action === 'restore' ? evictSuffix(data.archivedIds) : ''
               if (succeeded.length > 0) {
                 setSelected(previous => {
                   const next = new Set([...previous].filter(id => !doneIds.has(id)))
@@ -1073,7 +1190,7 @@ window.__ModuleLoader__.load({
                   pin: 'batchPinned',
                   unpin: 'batchUnpinned',
                 }
-                setBatchNotice(tf(noticeKeys[action], { count: succeeded.length }) + evicted)
+                setBatchNotice(tf(noticeKeys[action], { count: succeeded.length }))
                 const updated = Array.isArray(data.updated) ? data.updated : []
                 const updatedById = new Map(updated.map(item => [item.id, item]))
                 const currentId = detail && detail.id
@@ -1092,7 +1209,7 @@ window.__ModuleLoader__.load({
               if (failed.length > 0) {
                 const first = failed[0] || {}
                 const reason = first.message || first.code || ''
-                setBatchError(tf('batchFailed', { ok: succeeded.length, failed: failed.length, reason }) + evicted)
+                setBatchError(tf('batchFailed', { ok: succeeded.length, failed: failed.length, reason }))
               }
             } catch (caught) {
               if (workspaceRef.current === wsId) setBatchError(caught?.message || String(caught))
@@ -1128,7 +1245,15 @@ window.__ModuleLoader__.load({
               detailLoading && h('div', { style: s.note }, t('detailLoading')),
               h('div', { style: s.listHeader },
                 h('h4', { style: s.subheading }, isNew ? t('detailHeadingNew') : t('detailHeading')),
-                !isNew && detail && h('span', { style: { ...s.badge, ...(archived ? {} : {}) } }, typeLabel(detail.type)),
+                h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+                  !isNew && detail && h('span', { style: { ...s.badge, ...(archived ? {} : {}) } }, typeLabel(detail.type)),
+                  isNew && h('button', {
+                    type: 'button',
+                    style: { ...s.button, opacity: disabled ? 0.55 : 1 },
+                    disabled,
+                    onClick: closeEditor,
+                  }, t('closeEditor')),
+                ),
               ),
               h('label', { style: s.field },
                 h('span', { style: s.labelText }, t('titleField')),
@@ -1278,7 +1403,15 @@ window.__ModuleLoader__.load({
             )
             const listHeading = h('div', { style: s.listHeader },
               h('h4', { style: s.subheading }, tf('listHeading', { total: listLoaded ? listInfo.total : 0 })),
-              h('span', { style: s.hint }, listLoading && listLoaded ? `${tf('selectedCount', { count: selected.size })} · ${t('listLoading')}` : tf('selectedCount', { count: selected.size })),
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+                h('span', { style: s.hint }, listLoading && listLoaded ? `${tf('selectedCount', { count: selected.size })} · ${t('listLoading')}` : tf('selectedCount', { count: selected.size })),
+                h('button', {
+                  type: 'button',
+                  style: { ...s.button, opacity: workspaceId && busyAction === '' ? 1 : 0.55 },
+                  disabled: !workspaceId || busyAction !== '',
+                  onClick: startNew,
+                }, t('newMemory')),
+              ),
             )
             let listBody
             if (!workspaceId) {
@@ -1362,7 +1495,6 @@ window.__ModuleLoader__.load({
               workspace && h('div', { style: s.metaLine },
                 h('span', {}, tf('wsCounts', {
                   active: workspace.activeCount,
-                  max: workspace.maxActiveMemories,
                   archived: workspace.archivedCount,
                   pinned: workspace.pinnedCount,
                 })),
@@ -1513,9 +1645,244 @@ window.__ModuleLoader__.load({
             )
           }
 
+          const DASHBOARD_TYPE_COLORS = { project: '#5b9cf6', reference: '#3fb27f', feedback: '#d9a03a', other: '#9aa0a6' }
+
+          function curveWeight(position) {
+            const x = Math.min(1, Math.max(0, Number(position) || 0))
+            if (x <= 0) return 1
+            if (x >= 1) return 0
+            const residual = Math.exp(-5)
+            return Math.min(1, Math.max(0, (Math.exp(-5 * x) - residual) / (1 - residual)))
+          }
+
+          function formatDuration(ms) {
+            if (!Number.isFinite(ms)) return ''
+            const totalSeconds = Math.max(0, Math.ceil(ms / 1000))
+            const days = Math.floor(totalSeconds / 86400)
+            const hours = Math.floor((totalSeconds % 86400) / 3600)
+            const minutes = Math.floor((totalSeconds % 3600) / 60)
+            const seconds = totalSeconds % 60
+            if (days > 0) return `${days}${t('unitDay')} ${hours}${t('unitHour')}`
+            if (hours > 0) return `${hours}${t('unitHour')} ${minutes}${t('unitMinute')}`
+            if (minutes > 0) return `${minutes}${t('unitMinute')} ${seconds}${t('unitSecond')}`
+            return `${seconds}${t('unitSecond')}`
+          }
+
+          function dashboardTypeName(type) {
+            if (type === 'project') return t('typeProject')
+            if (type === 'reference') return t('typeReference')
+            if (type === 'feedback') return t('typeFeedback')
+            return String(type || '')
+          }
+
+          function renderCurve(memories) {
+            const plotLeft = 44
+            const plotRight = 352
+            const plotTop = 10
+            const plotBottom = 108
+            const plotWidth = plotRight - plotLeft
+            const plotHeight = plotBottom - plotTop
+            const points = []
+            for (let index = 0; index <= 32; index += 1) {
+              const position = index / 32
+              const x = plotLeft + position * plotWidth
+              const y = plotTop + (1 - curveWeight(position)) * plotHeight
+              points.push(`${x.toFixed(2)},${y.toFixed(2)}`)
+            }
+            const grid = [0, 0.25, 0.5, 0.75, 1].map(weight => {
+              const y = plotTop + (1 - weight) * plotHeight
+              return h('line', {
+                key: `grid-${weight}`,
+                x1: plotLeft,
+                x2: plotRight,
+                y1: y,
+                y2: y,
+                stroke: 'rgba(128,128,128,0.28)',
+                strokeWidth: 1,
+                strokeDasharray: weight === 0 || weight === 1 ? undefined : '3 3',
+              })
+            })
+            return h('svg', {
+              viewBox: '0 0 360 128',
+              role: 'img',
+              'aria-label': t('dashboardCurveHeading'),
+              style: s.chart,
+            },
+              grid,
+              h('polyline', {
+                points: points.join(' '),
+                fill: 'none',
+                stroke: '#5b9cf6',
+                strokeWidth: 2,
+                strokeLinejoin: 'round',
+                strokeLinecap: 'round',
+              }),
+              [1, 0.5, 0].map(weight => h('text', {
+                key: `ylabel-${weight}`,
+                x: 4,
+                y: plotTop + (1 - weight) * plotHeight + 4,
+                fontSize: 10,
+                fill: 'currentColor',
+                opacity: 0.62,
+              }, `${Math.round(weight * 100)}%`)),
+              h('text', {
+                x: plotLeft,
+                y: 124,
+                fontSize: 10,
+                fill: 'currentColor',
+                opacity: 0.62,
+              }, t('dashboardCurveStart')),
+              h('text', {
+                x: plotRight,
+                y: 124,
+                textAnchor: 'end',
+                fontSize: 10,
+                fill: 'currentColor',
+                opacity: 0.62,
+              }, t('dashboardCurveEnd')),
+              memories.map(memory => {
+                const cx = plotLeft + (Number(memory.position) || 0) * plotWidth
+                const cy = plotTop + (1 - (Number(memory.weight) || 0)) * plotHeight
+                return h('circle', {
+                  key: memory.id,
+                  cx: cx.toFixed(2),
+                  cy: cy.toFixed(2),
+                  r: memory.pinned ? 5 : 4,
+                  fill: DASHBOARD_TYPE_COLORS[memory.type] || DASHBOARD_TYPE_COLORS.other,
+                  stroke: memory.pinned ? 'currentColor' : 'rgba(0,0,0,0.35)',
+                  strokeWidth: memory.pinned ? 1.5 : 1,
+                }, h('title', {}, `${memory.title} · ${tf('dashboardWeight', { percent: Math.round((Number(memory.weight) || 0) * 100) })}`))
+              }),
+            )
+          }
+
+          function renderDashboard() {
+            const data = dashboard
+            const retention = (data && data.retention) || apiMeta.retention || {}
+            const cycleDays = Number(retention.memoryCycleDays) || DEFAULT_MEMORY_CYCLE_DAYS
+            const verificationSeconds = Number(retention.verificationCycleSeconds) || 0
+            const fraction = normalizeReviewBack(retention.reviewBackFraction)
+            const fractionLabel = fraction === 1 / 8 ? t('retentionReviewEighth') : fraction === 1 / 3 ? t('retentionReviewThird') : t('retentionReviewQuarter')
+            const projects = data && Array.isArray(data.workspaces) ? data.workspaces : []
+            const projectsWithMemory = projects.filter(project => (Number(project.stats?.activeCount) + Number(project.stats?.archivedCount)) > 0)
+            const totalActive = projects.reduce((sum, project) => sum + Number(project.stats?.activeCount || 0), 0)
+            const totalPinned = projects.reduce((sum, project) => sum + Number(project.stats?.pinnedCount || 0), 0)
+            const decayingWeights = []
+            for (const project of projects) {
+              for (const memory of (project.memories || [])) {
+                if (!memory.pinned) decayingWeights.push(Number(memory.weight) || 0)
+              }
+            }
+            const averageWeight = decayingWeights.length > 0
+              ? decayingWeights.reduce((sum, weight) => sum + weight, 0) / decayingWeights.length
+              : null
+            const summaryCard = (label, value) => h('div', { style: s.summaryCard },
+              h('div', { style: s.summaryValue }, value),
+              h('div', { style: s.summaryLabel }, label),
+            )
+            return h('div', null,
+              h('div', { style: s.card },
+                h('div', { style: { display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+                  h('h3', { style: s.heading }, t('dashboardTitle')),
+                  h('button', {
+                    type: 'button',
+                    style: s.button,
+                    disabled: dashboardLoading,
+                    onClick: () => setDashboardTick(value => value + 1),
+                  }, t('dashboardRefresh')),
+                ),
+                h('p', { style: s.hint }, t('dashboardSubtitle')),
+                h('div', { style: s.metaLine },
+                  verificationSeconds > 0
+                    ? tf('dashboardVerificationLegend', { seconds: verificationSeconds, fraction: fractionLabel })
+                    : tf('dashboardCycleLegend', { days: cycleDays, fraction: fractionLabel }),
+                  data && data.generatedAt ? ` · ${tf('dashboardUpdated', { time: formatTime(data.generatedAt) })}` : '',
+                ),
+                dashboardLoading && !data && h('div', { style: s.note }, t('dashboardLoading')),
+                dashboardError && h('div', { style: s.error }, dashboardError),
+                data && h('div', { style: s.summaryGrid },
+                  summaryCard(t('dashboardSummaryProjects'), projectsWithMemory.length),
+                  summaryCard(t('dashboardSummaryActive'), totalActive),
+                  summaryCard(t('dashboardSummaryPinned'), totalPinned),
+                  summaryCard(t('dashboardSummaryAverage'), averageWeight === null ? '—' : `${Math.round(averageWeight * 100)}%`),
+                ),
+              ),
+              data && projects.length === 0 && h('div', { style: s.card }, t('dashboardNoProjects')),
+              data && projects.map(project => {
+                const stats = project.stats || {}
+                const memories = Array.isArray(project.memories) ? project.memories : []
+                const avg = project.averageWeight === null || project.averageWeight === undefined
+                  ? '—'
+                  : `${Math.round(Number(project.averageWeight) * 100)}%`
+                return h('div', { key: project.id, style: s.card },
+                  h('div', { style: { display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start', flexWrap: 'wrap' } },
+                    h('div', { style: { minWidth: 0, flex: '1 1 280px' } },
+                      h('h3', { style: s.heading }, project.title || project.id),
+                      project.path && h('div', { style: s.metaLine }, project.path),
+                    ),
+                    project.detached && h('span', { style: s.badge }, t('detachedBadge')),
+                  ),
+                  h('div', { style: s.hint },
+                    tf('dashboardCounts', {
+                      active: stats.activeCount ?? memories.length,
+                      archived: stats.archivedCount ?? 0,
+                      pinned: stats.pinnedCount ?? 0,
+                      avg,
+                    }),
+                  ),
+                  h('h4', { style: s.subheading }, t('dashboardCurveHeading')),
+                  renderCurve(memories),
+                  h('div', { style: s.hint }, t('dashboardCurveNote')),
+                  memories.length === 0
+                    ? h('div', { style: s.note }, t('dashboardNoMemories'))
+                    : h(React.Fragment, null,
+                        h('h4', { style: s.subheading }, tf('dashboardListHeading', { count: memories.length })),
+                        memories.map(memory => {
+                          const percent = Math.round((Number(memory.weight) || 0) * 100)
+                          const color = DASHBOARD_TYPE_COLORS[memory.type] || DASHBOARD_TYPE_COLORS.other
+                          return h('div', { key: memory.id, style: s.memRow },
+                            h('div', { style: s.memRowHead },
+                              h('span', { style: s.itemTitle }, memory.title),
+                              h('span', { style: s.badge }, dashboardTypeName(memory.type)),
+                              memory.pinned && h('span', { style: s.badge }, t('dashboardPinned')),
+                            ),
+                            h('div', { style: s.meter },
+                              h('div', { style: { ...s.meterFill, width: `${Math.max(percent, 0)}%`, background: color } }),
+                            ),
+                            h('div', { style: s.metaLine },
+                              tf('dashboardWeight', { percent }),
+                              memory.pinned
+                                ? ` · ${t('dashboardPinned')}`
+                                : ` · ${tf('dashboardRemaining', { remaining: formatDuration(memory.remainingMs) })}`,
+                            ),
+                          )
+                        }),
+                      ),
+                  Number(stats.archivedCount || 0) > 0 && h('div', { style: s.hint },
+                    tf('dashboardArchivedNote', { count: stats.archivedCount }),
+                  ),
+                )
+              }),
+            )
+          }
+
           return h('div', { style: s.page },
-            h('h2', { style: s.title }, t('title')),
-            h('p', { style: s.subtitle }, t('subtitle')),
+            h('div', { style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+              h('div', { style: { flex: '1 1 320px', minWidth: 0 } },
+                h('h2', { style: s.title }, t('title')),
+                h('p', { style: s.subtitle }, t('subtitle')),
+              ),
+              h('div', { style: s.actions },
+                h('button', {
+                  type: 'button',
+                  style: { ...s.button, ...(view === 'dashboard' ? s.dashboardButtonActive : {}) },
+                  onClick: () => setView(previous => previous === 'dashboard' ? 'settings' : 'dashboard'),
+                }, t(view === 'dashboard' ? 'dashboardBack' : 'dashboardOpen')),
+              ),
+            ),
+            view === 'dashboard'
+              ? renderDashboard()
+              : h(React.Fragment, null,
             h('div', { style: s.note }, t('localNote')),
             h('div', { style: s.note }, t('boundaryNote')),
 
@@ -1537,20 +1904,36 @@ window.__ModuleLoader__.load({
               ),
               h('div', { style: s.hint }, t('autoHint')),
 
-              h('h3', { style: { ...s.heading, marginTop: 20 } }, t('capacityHeading')),
-              h('p', { style: s.hint }, t('capacityHint')),
+              h('h3', { style: { ...s.heading, marginTop: 20 } }, t('retentionHeading')),
+              h('p', { style: s.hint }, t('retentionHint')),
               h('label', { style: s.field },
-                h('span', { style: s.labelText }, t('capacityLabel')),
-                h('input', {
-                  type: 'number',
-                  min: 1,
-                  max: 5000,
-                  step: 1,
-                  value: settings.maxActiveMemories,
+                h('span', { style: s.labelText }, t('retentionCycleLabel')),
+                h('select', {
+                  value: settings.memoryCycleDays,
                   disabled: settingsDisabled,
-                  onChange: event => setSettings(previous => ({ ...previous, maxActiveMemories: event.target.value })),
-                  style: { ...s.input, maxWidth: 200 },
-                }),
+                  onChange: event => setSettings(previous => ({ ...previous, memoryCycleDays: Number(event.target.value) })),
+                  style: selectStyle,
+                },
+                  h('option', { value: 7, style: optionStyle }, t('retentionCycle7')),
+                  h('option', { value: 14, style: optionStyle }, t('retentionCycle14')),
+                  h('option', { value: 28, style: optionStyle }, t('retentionCycle28')),
+                ),
+              ),
+              h('label', { style: s.field },
+                h('span', { style: s.labelText }, t('retentionReviewLabel')),
+                h('select', {
+                  value: String(settings.reviewBackFraction),
+                  disabled: settingsDisabled,
+                  onChange: event => setSettings(previous => ({ ...previous, reviewBackFraction: Number(event.target.value) })),
+                  style: selectStyle,
+                },
+                  REVIEW_BACK_OPTIONS.map(option => h('option', { key: String(option), value: String(option), style: optionStyle },
+                    option === 1 / 8 ? t('retentionReviewEighth') : option === 1 / 4 ? t('retentionReviewQuarter') : t('retentionReviewThird'))),
+              ),
+              ),
+              h('div', { style: s.hint }, t('retentionReviewHint')),
+              Number(apiMeta.retention?.verificationCycleSeconds) > 0 && h('div', { style: s.warn },
+                tf('retentionVerificationActive', { seconds: Number(apiMeta.retention.verificationCycleSeconds) }),
               ),
 
               h('h3', { style: { ...s.heading, marginTop: 20 } }, t('embeddingHeading')),
@@ -1679,6 +2062,7 @@ window.__ModuleLoader__.load({
               style: actionError ? { ...s.error, marginTop: 4, padding: '8px 4px' } : { ...s.notice, marginTop: 4, padding: '8px 4px' },
             }, actionError || actionNotice),
             renderTransfer(),
+              ),
           )
         }
 

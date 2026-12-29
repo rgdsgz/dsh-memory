@@ -2,6 +2,28 @@
 
 本文件记录 `@rgdsgz/dsh-memory` 的用户可见变更。版本号遵循语义化版本。
 
+## 0.6.0 — 2026-12-29
+
+### 新增与变更
+
+- **默认启用艾宾浩斯遗忘曲线，取代“活跃记忆容量上限”**：不再有 `maxActiveMemories` 上限与超额驱逐。每条记忆从写入起权重为 1，按所选周期衰减到 0 后自动移入归档区；周期可选 7 / 14 / 28 天（默认 14 天）。固定（Pin）记忆永不遗忘；手动恢复、编辑归档记忆或取消固定后重新从满权重计时；旧数据以统一的 `retentionEpoch` 为起点，之后每次写入单独计时。
+- **归档只保存在插件目录内**：到期归档与手动归档都只写入 `$DSH_HOME/storages/dsh-memory/workspaces/<workspaceId>/archive/`，不写到其他位置，也不会自动清理。
+- **复习回拨**：每次有效复习将记忆沿曲线回拨所选周期比例，可选 1/8 / 1/4 / 1/3（默认 1/4）。`memory_search` 返回给助手的命中、`memory_read` 成功读取按比例回拨，`memory_save` 更新按重新写入处理并重置为满权重；自动注入、设置页浏览与未返回的候选不算复习。
+- **设置页与数据**：设置页用“记忆周期”和“复习回拨幅度”两个下拉项替换旧的容量上限输入；遗忘状态保存在工作区 `index/forgetting.json`，`state.json` 新增 `retentionEpoch`。工具输出与 Web API 移除了过时的 `archivedIds` / `evicted` 容量驱逐字段及残留提示。
+- **记忆仪表盘**：设置页右上角新增「记忆仪表盘」入口，可与设置视图切换；仪表盘按项目展示每个工作区同步后的活跃记忆衰减情况，包括汇总卡片（有记忆的项目数、活跃记忆、固定记忆、衰减记忆平均权重）、每个项目的 SVG 遗忘曲线与活跃记忆列表（当前权重百分比、曲线位置、剩余时间、固定标记与类型颜色；固定记忆显示为永不遗忘），并每 15 秒自动刷新。
+- **临时短周期验证（`verificationCycleSeconds`）**：插件配置新增隐藏设置，用于在秒级周期下临时验证遗忘曲线，取值为整数 10–600 秒，默认 0（关闭）；开启后优先于 `memoryCycleDays` 的天数周期，设为 0 即恢复 7 / 14 / 28 天周期。该设置仅供验证 / 测试使用，不是普通用户的日常选项；启用期间设置页与仪表盘会显示当前生效的临时周期。
+- **设置页新建 / 关闭记忆按钮修复**：记忆列表上方新增「新建记忆」按钮，新建编辑区标题旁新增「关闭」按钮，可直接开始新建或退出新建状态，不必依赖列表行的选中状态。
+- **文档**：README 的常见问题（FAQ）集中解释自动摘要、记忆周期、复习回拨、固定、归档恢复、语义检索、记忆仪表盘与临时短周期验证等设置项；`docs/DETAIL.md` 同步改写数据流与 API 说明。
+- **协议迁移**：仓库协议从 Apache-2.0 改为 GPL-3.0-only（GNU GPL v3.0），更新 `LICENSE`、`NOTICE`、`package.json`、`package-lock.json` 与 README。此前已发布的版本仍按其发布时的协议提供。
+
+### 验证
+
+- 自动化测试 39 项全部通过（`npm test`），覆盖配置（含 `verificationCycleSeconds` 默认值、范围校验与 `cycleMs` 优先级）、遗忘权重与到期归档、复习回拨、固定豁免、恢复 / 取消固定重置、短验证周期下的秒级衰减、仪表盘接口字段与时间推进、导入导出、Web API 与批量操作；已通过 `node --check`。
+
+### English summary (0.6.0)
+
+Version 0.6.0 makes the Ebbinghaus forgetting curve the default active-memory lifecycle, replacing the count-based `maxActiveMemories` limit: memories decay from weight 1 at write time to 0 after the selected 7/14/28-day cycle (default 14), then are archived automatically inside `$DSH_HOME/storages/dsh-memory/workspaces/<workspaceId>/archive/`. Pinned memories are exempt; restore and unpin reset the curve, and old workspaces start from a shared `retentionEpoch`. Reviews roll the position back by 1/8, 1/4 (default) or 1/3 of the cycle. The settings page adds a memory dashboard (`GET /api/rgdsgz/dsh-memory/dashboard`) with per-project decay curves, weights, remaining time, pinned markers and a 15-second refresh, fixes the new/close memory buttons, and exposes the hidden `verificationCycleSeconds` option (integer 10–600 seconds, 0 = off, overrides the day-based cycle, for verification only). README FAQ and `docs/DETAIL.md` are updated. The repository license is now GPL-3.0-only. Test suite: 39 passing tests.
+
 ## 0.5.1 — 2026-12-28
 
 ### 修复

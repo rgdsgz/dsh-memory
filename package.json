@@ -1,8 +1,8 @@
 {
   "name": "@rgdsgz/dsh-memory",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Local, workspace-scoped persistent memory for DeepSeek Harness Desktop.",
-  "license": "Apache-2.0",
+  "license": "GPL-3.0-only",
   "author": "rgdsgz",
   "homepage": "https://github.com/rgdsgz/dsh-memory#readme",
   "bugs": {

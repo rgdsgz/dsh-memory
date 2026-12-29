@@ -14,6 +14,12 @@ import {
   resolveEmbeddingConfig,
   semanticConfigStatus,
 } from '../lib/embeddings.js'
+import {
+  advanceCurvePositionMs,
+  forgettingWeight,
+  normalizeVerificationCycleSeconds,
+  resolveMemoryCycleMs,
+} from '../lib/forgetting.js'
 import { MemoryStore, STATE_SCHEMA_VERSION } from '../lib/store.js'
 import { createMemoryTools } from '../lib/tools.js'
 import {
@@ -68,10 +74,12 @@ function seedWorkspace(store, workspace) {
   store.ensureWorkspace(workspace)
 }
 
-test('plugin config exposes capacity and optional embedding settings', () => {
+test('plugin config exposes forgetting curve and optional embedding settings', () => {
   const defaults = PluginConfig({})
   assert.equal(defaults.autoSummarize.get(), true)
-  assert.equal(defaults.maxActiveMemories.get(), 200)
+  assert.equal(defaults.memoryCycleDays.get(), 14)
+  assert.equal(defaults.reviewBackFraction.get(), 0.25)
+  assert.equal(defaults.verificationCycleSeconds.get(), 0)
   assert.equal(defaults.semanticSearchEnabled.get(), false)
   assert.equal(defaults.semanticSearchMode.get(), 'session-model')
   assert.equal(defaults.embeddingProvider.get(), 'none')
@@ -81,12 +89,14 @@ test('plugin config exposes capacity and optional embedding settings', () => {
   assert.equal(defaults.embeddingTimeoutMs.get(), 20000)
   // There is still no custom chat endpoint or model override: summaries always
   // go through the current session model.
-  for (const removed of ['summarySource', 'baseUrl', 'model', 'apiKey']) {
+  for (const removed of ['summarySource', 'baseUrl', 'model', 'apiKey', 'maxActiveMemories']) {
     assert.equal(removed in defaults, false)
   }
   assert.deepEqual(readMemoryConfig(defaults), {
     autoSummarize: true,
-    maxActiveMemories: 200,
+    memoryCycleDays: 14,
+    reviewBackFraction: 0.25,
+    verificationCycleSeconds: 0,
     semanticSearchEnabled: false,
     semanticSearchMode: 'session-model',
     embeddingProvider: 'none',
@@ -97,7 +107,9 @@ test('plugin config exposes capacity and optional embedding settings', () => {
   })
 
   const custom = PluginConfig({
-    maxActiveMemories: 12,
+    memoryCycleDays: 28,
+    reviewBackFraction: 0.125,
+    verificationCycleSeconds: 30,
     semanticSearchEnabled: true,
     semanticSearchMode: 'custom-api',
     embeddingProvider: 'openai-compatible',
@@ -106,118 +118,247 @@ test('plugin config exposes capacity and optional embedding settings', () => {
     embeddingApiKey: 'sk-test',
     embeddingTimeoutMs: 5000,
   })
-  assert.equal(custom.maxActiveMemories.get(), 12)
+  assert.equal(custom.memoryCycleDays.get(), 28)
+  assert.equal(custom.reviewBackFraction.get(), 0.125)
+  assert.equal(custom.verificationCycleSeconds.get(), 30)
   assert.equal(custom.semanticSearchEnabled.get(), true)
   assert.equal(custom.semanticSearchMode.get(), 'custom-api')
   assert.equal(custom.embeddingProvider.get(), 'openai-compatible')
   assert.equal(readMemoryConfig(custom).embeddingApiKey, 'sk-test')
   assert.equal(readMemoryConfig(custom).semanticSearchEnabled, true)
-  assert.throws(() => PluginConfig({ maxActiveMemories: 0 }))
+  assert.equal(readMemoryConfig(custom).verificationCycleSeconds, 30)
+  assert.equal(resolveMemoryCycleMs(readMemoryConfig(custom)), 30_000)
+  assert.equal(normalizeVerificationCycleSeconds(9), 0)
+  assert.equal(normalizeVerificationCycleSeconds(601), 0)
+  assert.equal(normalizeVerificationCycleSeconds(45.5), 0)
+  assert.equal(normalizeVerificationCycleSeconds(45), 45)
+  assert.ok(Math.abs(advanceCurvePositionMs(0, 15_000, 30_000) - 0.5) < 1e-9)
+  assert.ok(forgettingWeight(0.5) > 0 && forgettingWeight(0.5) < 1)
+  assert.equal(resolveMemoryCycleMs({ memoryCycleDays: 14 }), 14 * 24 * 60 * 60 * 1000)
+  assert.equal(resolveMemoryCycleMs({ memoryCycleDays: 14, verificationCycleSeconds: 45 }), 45_000)
+  assert.throws(() => PluginConfig({ memoryCycleDays: 10 }))
+  assert.throws(() => PluginConfig({ reviewBackFraction: 0.5 }))
   assert.throws(() => PluginConfig({ embeddingProvider: 'other' }))
   assert.throws(() => PluginConfig({ semanticSearchMode: 'other' }))
+  assert.throws(() => PluginConfig({ verificationCycleSeconds: -1 }))
+  assert.throws(() => PluginConfig({ verificationCycleSeconds: 601 }))
 })
 
-test('the active capacity archives the oldest unpinned memory and never drops one', (t) => {
+test('the forgetting curve archives unreviewed memories and reviews move them back', (t) => {
   let clock = 1_700_000_000_000
   const { store } = makeStore(t, () => clock)
-  const workspace = makeWorkspace('ws-capacity')
+  const workspace = makeWorkspace('ws-forgetting')
   seedWorkspace(store, workspace)
-  const create = (title, extra = {}, options = {}) => {
+  const DAY = 24 * 60 * 60 * 1000
+  const create = (title, options = {}) => {
     clock += 1000
     return store.createMemory(workspace.id, {
       title,
       content: `Content for ${title}. unique-keyword`,
       type: 'project',
-      ...extra,
-    }, { maxActiveMemories: 2, ...options })
+    }, options)
   }
 
-  const first = create('Alpha note')
-  const second = create('Beta note')
-  clock += 1000
-  store.setPinned(workspace.id, second.id, true)
-  const evicted = []
-  const third = create('Gamma note', {}, { onEvict: memory => evicted.push(memory.id) })
-  assert.deepEqual(evicted, [first.id])
-  assert.deepEqual(store.listMemories(workspace.id).map(memory => memory.id).sort(), [second.id, third.id].sort())
-  assert.equal(store.readMemory(workspace.id, first.id), null)
-  const archived = store.readMemory(workspace.id, first.id, { state: 'archived' })
+  const alpha = create('Alpha note')
+  const beta = create('Beta note', { pinned: true })
+  assert.equal(store.ensureState().retentionEpoch, 1_700_000_000_000)
+
+  // Both memories survive inside the 14-day cycle; the pinned one never expires.
+  clock += 7 * DAY
+  store.settleExpiredMemories(workspace.id, { cycleDays: 14 })
+  assert.deepEqual(store.listMemories(workspace.id).map(memory => memory.id).sort(), [alpha.id, beta.id].sort())
+  clock += 7 * DAY
+  store.settleExpiredMemories(workspace.id, { cycleDays: 14 })
+  assert.equal(store.readMemory(workspace.id, alpha.id), null)
+  const archived = store.readMemory(workspace.id, alpha.id, { state: 'archived' })
   assert.equal(archived.state, 'archived')
   assert.ok(archived.archivedAt)
-  assert.equal(store.readMemory(workspace.id, first.id, { state: 'active' }), null)
-
-  // Archived memories stay searchable and the result says where they live.
-  const found = store.searchMemories(workspace.id, 'unique-keyword')
-  assert.equal(found.total, 3)
-  const archivedHit = found.matches.find(match => match.id === first.id)
-  assert.equal(archivedHit.state, 'archived')
-  assert.equal(archivedHit.match, 'keyword')
-  assert.match(store.readIndex(workspace.id), /Gamma note/)
+  assert.equal(store.readMemory(workspace.id, beta.id).pinned, true)
+  assert.match(store.readIndex(workspace.id), /Beta note/)
   assert.doesNotMatch(store.readIndex(workspace.id), /Alpha note/)
+  // Archived memories stay visible in the full scan with their state.
+  const found = store.searchMemories(workspace.id, 'unique-keyword')
+  assert.equal(found.matches.find(match => match.id === alpha.id).state, 'archived')
 
-  // Restoring also makes room by archiving the oldest unpinned memory.
-  const restoreEvicted = []
+  // Restoring starts a fresh full-weight cycle for that memory.
   clock += 1000
-  const restored = store.restoreMemory(workspace.id, first.id, {
-    maxActiveMemories: 2,
-    onEvict: memory => restoreEvicted.push(memory.id),
-  })
+  const restored = store.restoreMemory(workspace.id, alpha.id)
   assert.equal(restored.state, 'active')
-  assert.deepEqual(restoreEvicted, [third.id])
-  assert.deepEqual(store.listMemories(workspace.id).map(memory => memory.id).sort(), [first.id, second.id].sort())
+  store.settleExpiredMemories(workspace.id, { cycleDays: 14 })
+  assert.equal(store.readMemory(workspace.id, alpha.id).state, 'active')
 
-  // Saving an archived id restores it as well.
+  // A review moves the point back by a quarter of the selected cycle. At day 10
+  // of 14 the position is 10/14; after the review it is 10/14 - 1/4 (6.5 days left).
   clock += 1000
-  const saveEvicted = []
-  const resaved = store.updateMemory(workspace.id, third.id, { content: 'Restored through update' }, {
-    maxActiveMemories: 2,
-    onEvict: memory => saveEvicted.push(memory.id),
-  })
-  assert.equal(resaved.state, 'active')
-  assert.equal(resaved.content, 'Restored through update')
-  assert.deepEqual(saveEvicted, [first.id])
-  assert.equal(store.listMemories(workspace.id).length, 2)
-  assert.equal(store.listArchivedMemories(workspace.id).length, 1)
+  const gamma = create('Gamma note')
+  clock += 10 * DAY
+  const reviewed = store.markReviewed(workspace.id, gamma.id, { cycleDays: 14, reviewBackFraction: 0.25 })
+  assert.equal(reviewed.id, gamma.id)
+  assert.ok(Math.abs(reviewed.position - (10 / 14 - 0.25)) < 1e-9)
+  assert.ok(reviewed.weight > 0 && reviewed.weight < 1)
+  clock += 6 * DAY
+  store.settleExpiredMemories(workspace.id, { cycleDays: 14 })
+  assert.equal(store.readMemory(workspace.id, gamma.id)?.state, 'active')
+  clock += 2 * DAY
+  store.settleExpiredMemories(workspace.id, { cycleDays: 14 })
+  assert.equal(store.readMemory(workspace.id, gamma.id), null)
+  assert.equal(store.readMemory(workspace.id, gamma.id, { state: 'archived' }).state, 'archived')
 
-  // Pinned memories are never evicted automatically; the write fails closed
-  // before touching memory files when there is no unpinned memory to archive.
+  // Reviews never move a memory past the start of the curve, and the cycle
+  // length is honored per settlement.
   clock += 1000
-  store.setPinned(workspace.id, resaved.id, true)
-  // second (pinned) and resaved (pinned) are the two active memories.
-  assert.equal(store.stats(workspace.id, { maxActiveMemories: 2 }).pinnedCount, 2)
-  const before = store.listMemories(workspace.id).map(memory => memory.id).sort()
-  assert.throws(
-    () => create('Delta note'),
-    (error) => error.code === 'CAPACITY_REACHED'
-      && /limit of 2/.test(error.message)
-      && error.limit === 2,
-  )
-  assert.deepEqual(store.listMemories(workspace.id).map(memory => memory.id).sort(), before)
-  assert.equal(store.listArchivedMemories(workspace.id).length, 1)
-  assert.equal(store.listAllMemories(workspace.id).some(memory => memory.title === 'Delta note'), false)
+  const epsilon = create('Epsilon note')
+  clock += 1 * DAY
+  const clamped = store.markReviewed(workspace.id, epsilon.id, { cycleDays: 14, reviewBackFraction: 0.25 })
+  assert.equal(clamped.position, 0)
+  clock += 1000
+  const delta = create('Delta note')
+  clock += 6 * DAY
+  store.settleExpiredMemories(workspace.id, { cycleDays: 7 })
+  assert.equal(store.readMemory(workspace.id, delta.id)?.state, 'active')
+  clock += 1 * DAY
+  store.settleExpiredMemories(workspace.id, { cycleDays: 7 })
+  assert.equal(store.readMemory(workspace.id, delta.id), null)
+  assert.equal(store.readMemory(workspace.id, delta.id, { state: 'archived' }).state, 'archived')
+  assert.equal(store.readMemory(workspace.id, beta.id).pinned, true)
+})
 
-  // Capacity 1 still evicts the single existing unpinned memory: the internal
-  // "make room" limit is 0 and must not be clamped back to 1.
-  const soloWorkspace = makeWorkspace('ws-solo')
-  store.ensureWorkspace(soloWorkspace)
-  clock += 1000
-  const soloFirst = store.createMemory(soloWorkspace.id, { title: 'Solo first', content: 'one' }, { maxActiveMemories: 1 })
-  clock += 1000
-  const soloEvicted = []
-  const soloSecond = store.createMemory(soloWorkspace.id, { title: 'Solo second', content: 'two' }, {
-    maxActiveMemories: 1,
-    onEvict: memory => soloEvicted.push(memory.id),
+test('short verification cycle works in seconds and the dashboard reports per-project curves', async (t) => {
+  let clock = 1_700_000_000_000
+  const { store } = makeStore(t, () => clock)
+  const workspace = makeWorkspace('ws-verify-short', 'Short Project')
+  const emptyWorkspace = makeWorkspace('ws-verify-empty', 'Empty Project')
+  seedWorkspace(store, workspace)
+  store.ensureWorkspace(emptyWorkspace)
+  const create = (title, options = {}, type = 'project') => {
+    clock += 1000
+    return store.createMemory(workspace.id, {
+      title,
+      content: `Content for ${title}. verify-keyword`,
+      type,
+      tags: ['verify'],
+    }, options)
+  }
+
+  const alpha = create('Fast note')
+  const beta = create('Pinned fast note', { pinned: true }, 'reference')
+  const cycleMs = 30_000
+  // 5.5 seconds after creation the alpha position is about 5.5/30 of the curve.
+  clock += 4500
+  let status = store.forgettingStatus(workspace.id, { cycleDays: 14, cycleMs })
+  const alphaStatus = status.find(item => item.id === alpha.id)
+  const betaStatus = status.find(item => item.id === beta.id)
+  assert.ok(Math.abs(alphaStatus.position - 5.5 / 30) < 0.01)
+  assert.ok(alphaStatus.weight > 0 && alphaStatus.weight < 1)
+  assert.ok(alphaStatus.remainingMs > 24_000 && alphaStatus.remainingMs <= 24_500)
+  assert.equal(betaStatus.pinned, true)
+  assert.equal(betaStatus.weight, 1)
+  assert.equal(betaStatus.remainingMs, null)
+
+  clock += 10_000
+  store.settleExpiredMemories(workspace.id, { cycleDays: 14, cycleMs })
+  assert.deepEqual(store.listMemories(workspace.id).map(memory => memory.id).sort(), [alpha.id, beta.id].sort())
+
+  // At ~20.5s of 30s a review moves alpha back by a quarter of the cycle.
+  clock += 5000
+  const reviewed = store.markReviewed(workspace.id, alpha.id, {
+    cycleDays: 14,
+    cycleMs,
+    reviewBackFraction: 0.25,
   })
-  assert.deepEqual(soloEvicted, [soloFirst.id])
-  assert.deepEqual(store.listMemories(soloWorkspace.id).map(memory => memory.id), [soloSecond.id])
+  assert.ok(Math.abs(reviewed.position - (20.5 / 30 - 0.25)) < 0.01)
+  store.settleExpiredMemories(workspace.id, { cycleDays: 14, cycleMs })
+  assert.equal(store.readMemory(workspace.id, alpha.id).state, 'active')
+
+  // 16s later alpha has about 1s left; crossing the horizon archives it,
+  // while the pinned memory stays active.
+  clock += 16_000
+  store.settleExpiredMemories(workspace.id, { cycleDays: 14, cycleMs })
+  assert.equal(store.readMemory(workspace.id, alpha.id)?.state, 'active')
   clock += 1000
-  const soloRestoreEvicted = []
-  store.restoreMemory(soloWorkspace.id, soloFirst.id, {
-    maxActiveMemories: 1,
-    onEvict: memory => soloRestoreEvicted.push(memory.id),
+  store.settleExpiredMemories(workspace.id, { cycleDays: 14, cycleMs })
+  assert.equal(store.readMemory(workspace.id, alpha.id), null)
+  assert.equal(store.readMemory(workspace.id, alpha.id, { state: 'archived' }).state, 'archived')
+  assert.equal(store.readMemory(workspace.id, beta.id).pinned, true)
+
+  // Restoring resets the short cycle from full weight.
+  clock += 1000
+  store.restoreMemory(workspace.id, alpha.id)
+  clock += 10_000
+  store.settleExpiredMemories(workspace.id, { cycleDays: 14, cycleMs })
+  assert.equal(store.readMemory(workspace.id, alpha.id).state, 'active')
+  assert.ok(store.forgettingStatus(workspace.id, { cycleDays: 14, cycleMs })
+    .find(item => item.id === alpha.id).position < 0.5)
+
+  const gamma = create('Gamma archived', {}, 'feedback')
+  clock += 1000
+  const delta = create('Delta active')
+  clock += 1000
+  store.archiveMemory(workspace.id, gamma.id)
+
+  let liveConfig = {
+    memoryCycleDays: 14,
+    reviewBackFraction: 0.25,
+    verificationCycleSeconds: 30,
+  }
+  const handler = createMemoryApiHandler({
+    store,
+    workspaceRegistry: { list: () => [workspace, emptyWorkspace] },
+    getConfig: () => liveConfig,
+    now: () => clock,
   })
-  assert.deepEqual(soloRestoreEvicted, [soloSecond.id])
-  assert.deepEqual(store.listMemories(soloWorkspace.id).map(memory => memory.id), [soloFirst.id])
+  const dash = await callApi(handler, 'GET', '/dashboard')
+  assert.equal(dash.statusCode, 200, JSON.stringify(dash.body))
+  assert.equal(dash.body.ok, true)
+  assert.equal(dash.body.curve.timeConstants, 5)
+  assert.equal(dash.body.retention.memoryCycleDays, 14)
+  assert.equal(dash.body.retention.reviewBackFraction, 0.25)
+  assert.equal(dash.body.retention.verificationCycleSeconds, 30)
+  assert.equal(dash.body.retention.effectiveCycleMs, 30_000)
+  assert.equal(typeof dash.body.generatedAt, 'string')
+  assert.equal(dash.body.workspaces.length, 2)
+  const project = dash.body.workspaces.find(item => item.id === workspace.id)
+  const empty = dash.body.workspaces.find(item => item.id === emptyWorkspace.id)
+  assert.equal(project.stats.activeCount, 3)
+  assert.equal(project.stats.archivedCount, 1)
+  assert.equal(project.stats.pinnedCount, 1)
+  assert.equal(project.memories.length, 3)
+  assert.equal(project.memories.some(memory => memory.id === gamma.id), false)
+  const projectAlpha = project.memories.find(memory => memory.id === alpha.id)
+  const projectBeta = project.memories.find(memory => memory.id === beta.id)
+  const projectDelta = project.memories.find(memory => memory.id === delta.id)
+  assert.ok(projectAlpha.position > 0 && projectAlpha.position < 1)
+  assert.ok(projectAlpha.weight > 0 && projectAlpha.weight < 1)
+  assert.ok(projectAlpha.remainingMs > 0 && projectAlpha.remainingMs <= 30_000)
+  assert.equal(projectBeta.pinned, true)
+  assert.equal(projectBeta.position, 0)
+  assert.equal(projectBeta.weight, 1)
+  assert.equal(projectBeta.remainingMs, null)
+  assert.ok(projectDelta.weight > projectAlpha.weight)
+  assert.ok(project.averageWeight > 0 && project.averageWeight < 1)
+  assert.equal(empty.stats.activeCount, 0)
+  assert.equal(empty.memories.length, 0)
+  assert.equal(empty.averageWeight, null)
+
+  clock += 10_000
+  const later = await callApi(handler, 'GET', '/dashboard')
+  const laterProject = later.body.workspaces.find(item => item.id === workspace.id)
+  const laterAlpha = laterProject.memories.find(memory => memory.id === alpha.id)
+  const laterDelta = laterProject.memories.find(memory => memory.id === delta.id)
+  const laterBeta = laterProject.memories.find(memory => memory.id === beta.id)
+  assert.ok(laterAlpha.weight < projectAlpha.weight)
+  assert.ok(laterDelta.weight < projectDelta.weight)
+  assert.equal(laterBeta.weight, 1)
+  assert.ok(laterAlpha.remainingMs <= 20_000)
+
+  // Turning verification off restores the day-based cycle and reports it.
+  liveConfig = { ...liveConfig, verificationCycleSeconds: 0 }
+  const normal = await callApi(handler, 'GET', '/dashboard')
+  assert.equal(normal.body.retention.verificationCycleSeconds, 0)
+  assert.equal(normal.body.retention.effectiveCycleMs, 14 * 24 * 60 * 60 * 1000)
+  const normalDelta = normal.body.workspaces.find(item => item.id === workspace.id)
+    .memories.find(memory => memory.id === delta.id)
+  assert.ok(normalDelta.remainingMs > 13 * 24 * 60 * 60 * 1000)
 })
 
 test('embedding configuration resolves idempotently and the client normalizes vectors', async () => {
@@ -529,7 +670,7 @@ test('session-model semantic search is default-off and follows the live session 
   assert.equal(preparedCalls.length, 2)
 })
 
-test('export and import round-trip memories across stores with conflict modes and capacity', (t) => {
+test('export and import round-trip memories across stores with conflict modes and forgetting state', (t) => {
   let clock = 1_700_000_000_000
   const source = makeStore(t, () => clock)
   const target = makeStore(t, () => clock)
@@ -596,7 +737,7 @@ test('export and import round-trip memories across stores with conflict modes an
   )
 
   // First import into the second machine's workspace: everything is created.
-  const created = importBundle(target.store, targetWorkspace, bundleText, { maxActiveMemories: 10 })
+  const created = importBundle(target.store, targetWorkspace, bundleText, {})
   assert.equal(created.imported, 3)
   assert.equal(created.updated, 0)
   assert.equal(created.skipped, 0)
@@ -613,7 +754,7 @@ test('export and import round-trip memories across stores with conflict modes an
   assert.doesNotMatch(target.store.readIndex(targetWorkspace.id), /Archived lesson/)
 
   // Importing the same file again is a no-op under the default skip mode.
-  const skipped = importBundle(target.store, targetWorkspace, bundleText, { conflict: 'skip', maxActiveMemories: 10 })
+  const skipped = importBundle(target.store, targetWorkspace, bundleText, { conflict: 'skip' })
   assert.equal(skipped.imported, 0)
   assert.equal(skipped.updated, 0)
   assert.equal(skipped.skipped, 3)
@@ -623,7 +764,7 @@ test('export and import round-trip memories across stores with conflict modes an
   // Overwrite replaces the existing memories in place.
   const edited = JSON.parse(bundleText)
   edited.memories.find(memory => memory.id === active.id).content = 'Deploy through CI only. Updated on machine two.'
-  const overwritten = importBundle(target.store, targetWorkspace, edited, { conflict: 'overwrite', maxActiveMemories: 10 })
+  const overwritten = importBundle(target.store, targetWorkspace, edited, { conflict: 'overwrite' })
   assert.equal(overwritten.imported, 0)
   assert.equal(overwritten.updated, 3)
   assert.equal(overwritten.skipped, 0)
@@ -632,44 +773,28 @@ test('export and import round-trip memories across stores with conflict modes an
     'Deploy through CI only. Updated on machine two.',
   )
 
-  // Importing into a full tier archives the oldest unpinned memories, keeping
-  // all imported memories either active or archived.
-  const capacityWorkspace = makeWorkspace('ws-target-capacity')
-  target.store.ensureWorkspace(capacityWorkspace)
-  const capacityBundle = JSON.parse(bundleText)
-  // Three active unpinned memories, oldest first by updatedAt.
-  capacityBundle.memories = [
+  // Imported active memories start at full forgetting weight; imported archived
+  // memories stay archived, and no capacity limit evicts anything.
+  const forgettingWorkspace = makeWorkspace('ws-target-forgetting')
+  target.store.ensureWorkspace(forgettingWorkspace)
+  const forgettingBundle = JSON.parse(bundleText)
+  forgettingBundle.memories = [
     { id: 'oldest-import', title: 'Oldest import', content: 'oldest', state: 'active', updatedAt: '2026-01-01T00:00:00.000Z' },
     { id: 'middle-import', title: 'Middle import', content: 'middle', state: 'active', updatedAt: '2026-01-02T00:00:00.000Z' },
     { id: 'newest-import', title: 'Newest import', content: 'newest', state: 'active', updatedAt: '2026-01-03T00:00:00.000Z' },
   ]
-  capacityBundle.memoryCount = capacityBundle.memories.length
-  const bounded = importBundle(target.store, capacityWorkspace, capacityBundle, { maxActiveMemories: 2 })
-  assert.equal(bounded.imported, 3)
-  assert.equal(bounded.archived, 1)
-  assert.deepEqual(bounded.archivedIds, ['oldest-import'])
-  assert.deepEqual(bounded.evicted.map(item => item.id), ['oldest-import'])
-  assert.equal(target.store.readMemory(capacityWorkspace.id, 'oldest-import', { state: 'archived' }).state, 'archived')
+  forgettingBundle.memoryCount = forgettingBundle.memories.length
+  const importedAll = importBundle(target.store, forgettingWorkspace, forgettingBundle, {})
+  assert.equal(importedAll.imported, 3)
+  assert.equal(importedAll.archived, 0)
   assert.deepEqual(
-    target.store.listMemories(capacityWorkspace.id).map(memory => memory.id).sort(),
-    ['middle-import', 'newest-import'],
+    target.store.listMemories(forgettingWorkspace.id).map(memory => memory.id).sort(),
+    ['middle-import', 'newest-import', 'oldest-import'],
   )
-
-  // A bundle that cannot fit (too many pinned memories) is rejected before any
-  // target file changes.
-  const pinnedBundle = JSON.parse(bundleText)
-  pinnedBundle.memories = [
-    { id: 'pin-one', title: 'Pin one', content: 'one', state: 'active', pinned: true },
-    { id: 'pin-two', title: 'Pin two', content: 'two', state: 'active', pinned: true },
-    { id: 'pin-three', title: 'Pin three', content: 'three', state: 'active', pinned: true },
-  ]
-  pinnedBundle.memoryCount = 3
-  const beforeReject = target.store.listAllMemories(capacityWorkspace.id).map(memory => memory.id).sort()
-  assert.throws(
-    () => importBundle(target.store, capacityWorkspace, pinnedBundle, { maxActiveMemories: 2 }),
-    (error) => error.code === 'CAPACITY_REACHED',
-  )
-  assert.deepEqual(target.store.listAllMemories(capacityWorkspace.id).map(memory => memory.id).sort(), beforeReject)
+  clock += 14 * 24 * 60 * 60 * 1000
+  target.store.settleExpiredMemories(forgettingWorkspace.id, { cycleDays: 14 })
+  assert.deepEqual(target.store.listMemories(forgettingWorkspace.id), [])
+  assert.equal(target.store.listArchivedMemories(forgettingWorkspace.id).length, 3)
 
   // Invalid bundles are rejected completely.
   const emptyWorkspace = makeWorkspace('ws-target-invalid')
@@ -732,7 +857,7 @@ async function callApi(handler, method, route, options = {}) {
   return await done
 }
 
-test('web API lists workspaces and supports CRUD, capacity, export and import', async (t) => {
+test('web API lists workspaces and supports CRUD, forgetting cycle, export and import', async (t) => {
   let clock = 1_700_000_000_000
   const { rootDir, store } = makeStore(t, () => clock)
   const workspace = makeWorkspace('ws-web', 'Web Project')
@@ -745,7 +870,8 @@ test('web API lists workspaces and supports CRUD, capacity, export and import', 
     embeddingBaseUrl: '',
     embeddingModel: '',
     embeddingTimeoutMs: 20000,
-    maxActiveMemories: 2,
+    memoryCycleDays: 14,
+    reviewBackFraction: 0.25,
   }
   const handler = createMemoryApiHandler({
     store,
@@ -757,7 +883,8 @@ test('web API lists workspaces and supports CRUD, capacity, export and import', 
   const workspaces = await callApi(handler, 'GET', '/workspaces')
   assert.equal(workspaces.statusCode, 200)
   assert.equal(workspaces.body.ok, true)
-  assert.equal(workspaces.body.limits.maxActiveMemories, 2)
+  assert.equal(workspaces.body.retention.memoryCycleDays, 14)
+  assert.equal(workspaces.body.retention.reviewBackFraction, 0.25)
   assert.equal(workspaces.body.embedding.configured, false)
   assert.equal(workspaces.body.embedding.provider, 'none')
   const wsRecord = workspaces.body.workspaces.find(item => item.id === workspace.id)
@@ -778,8 +905,6 @@ test('web API lists workspaces and supports CRUD, capacity, export and import', 
   const two = await create('Web note two')
   const three = await create('Web note three')
   assert.equal(one.body.memory.state, 'active')
-  assert.deepEqual(one.body.archivedIds, [])
-  assert.deepEqual(three.body.archivedIds, [one.body.memory.id])
   const oneId = one.body.memory.id
   const twoId = two.body.memory.id
   const threeId = three.body.memory.id
@@ -788,14 +913,13 @@ test('web API lists workspaces and supports CRUD, capacity, export and import', 
   assert.equal(all.statusCode, 200)
   assert.equal(all.body.mode, 'list')
   assert.equal(all.body.total, 3)
-  assert.equal(all.body.stats.activeCount, 2)
-  assert.equal(all.body.stats.archivedCount, 1)
-  assert.equal(all.body.memories.find(memory => memory.id === oneId).state, 'archived')
+  assert.equal(all.body.stats.activeCount, 3)
+  assert.equal(all.body.stats.archivedCount, 0)
+  assert.equal(all.body.memories.find(memory => memory.id === oneId).state, 'active')
   const activeOnly = await callApi(handler, 'GET', `/memories?workspaceId=${workspace.id}&state=active`)
-  assert.equal(activeOnly.body.total, 2)
+  assert.equal(activeOnly.body.total, 3)
   const archivedOnly = await callApi(handler, 'GET', `/memories?workspaceId=${workspace.id}&state=archived`)
-  assert.equal(archivedOnly.body.total, 1)
-  assert.equal(archivedOnly.body.memories[0].id, oneId)
+  assert.equal(archivedOnly.body.total, 0)
 
   const detail = await callApi(handler, 'GET', `/memory?workspaceId=${workspace.id}&id=${twoId}`)
   assert.equal(detail.statusCode, 200)
@@ -808,18 +932,23 @@ test('web API lists workspaces and supports CRUD, capacity, export and import', 
   assert.equal(search.body.semantic.status, 'disabled')
   assert.equal(search.body.total, 3)
   assert.equal(search.body.memories.length, 2)
+  clock += 1000
+  const manuallyArchived = await callApi(handler, 'POST', '/memory/archive', {
+    body: { workspaceId: workspace.id, id: oneId },
+  })
+  assert.equal(manuallyArchived.statusCode, 200)
+  assert.equal(manuallyArchived.body.memory.state, 'archived')
   const searchArchived = await callApi(handler, 'GET', `/memories?workspaceId=${workspace.id}&query=Web&state=archived`)
   assert.equal(searchArchived.body.total, 1)
   assert.equal(searchArchived.body.memories[0].id, oneId)
 
-  // Updating an archived memory restores it and reports what was archived.
+  // Updating an archived memory restores it without evicting anything.
   clock += 1000
   const revived = await callApi(handler, 'POST', '/memory/update', {
     body: { workspaceId: workspace.id, id: oneId, patch: { content: 'Restored through update' } },
   })
   assert.equal(revived.statusCode, 200)
   assert.equal(revived.body.memory.state, 'active')
-  assert.deepEqual(revived.body.archivedIds, [twoId])
   const revivedSearch = await callApi(handler, 'GET', `/memories?workspaceId=${workspace.id}&query=Restored`)
   assert.equal(revivedSearch.body.memories[0].id, oneId)
 
@@ -830,41 +959,46 @@ test('web API lists workspaces and supports CRUD, capacity, export and import', 
   assert.equal(pinned.body.memory.pinned, true)
   const pinnedStats = await callApi(handler, 'GET', `/memories?workspaceId=${workspace.id}`)
   assert.equal(pinnedStats.body.stats.pinnedCount, 1)
-  assert.equal(pinnedStats.body.stats.activeCount, 2)
+  assert.equal(pinnedStats.body.stats.activeCount, 3)
 
-  // Restoring while full archives the oldest unpinned active memory.
+  // Archiving and restoring round-trips a memory; nothing else is archived.
   clock += 1000
+  const archivedTwo = await callApi(handler, 'POST', '/memory/archive', {
+    body: { workspaceId: workspace.id, id: twoId },
+  })
+  assert.equal(archivedTwo.body.memory.state, 'archived')
   const restored = await callApi(handler, 'POST', '/memory/restore', {
     body: { workspaceId: workspace.id, id: twoId },
   })
   assert.equal(restored.statusCode, 200)
   assert.equal(restored.body.memory.state, 'active')
-  assert.equal(restored.body.archivedIds.length, 1)
   const afterRestore = await callApi(handler, 'GET', `/memories?workspaceId=${workspace.id}&state=active`)
-  assert.equal(afterRestore.body.total, 2)
+  assert.equal(afterRestore.body.total, 3)
   assert.equal(afterRestore.body.memories.some(memory => memory.pinned), true)
   const activeIds = afterRestore.body.memories.map(memory => memory.id)
   assert.equal(activeIds.includes(oneId), true)
   assert.equal(activeIds.includes(twoId), true)
-  assert.equal(activeIds.includes(threeId), false)
+  assert.equal(activeIds.includes(threeId), true)
 
-  // Live config is honored: after switching the limit to 1, the next create
-  // keeps only the new (unpinned) memory active because the other is pinned.
-  assert.throws(() => store.createMemory(workspace.id, { title: 'temp', content: 'x' }, { maxActiveMemories: 1 }), (error) => error.code === 'CAPACITY_REACHED')
+  // Live config is honored: shortening the cycle archives unreviewed memories.
   const workspaceB = makeWorkspace('ws-web-live', 'Live Config')
   store.ensureWorkspace(workspaceB)
   const liveA = await callApi(handler, 'POST', '/memory', {
     body: { workspaceId: workspaceB.id, title: 'Live first', content: 'first' },
   })
   assert.equal(liveA.statusCode, 200)
-  liveConfig = { ...liveConfig, maxActiveMemories: 1 }
-  const liveB = await callApi(handler, 'POST', '/memory', {
-    body: { workspaceId: workspaceB.id, title: 'Live second', content: 'second' },
-  })
-  assert.equal(liveB.statusCode, 200)
-  assert.deepEqual(liveB.body.archivedIds, [liveA.body.memory.id])
+  liveConfig = { ...liveConfig, memoryCycleDays: 7, reviewBackFraction: 0.125 }
   const liveWorkspaces = await callApi(handler, 'GET', '/workspaces')
-  assert.equal(liveWorkspaces.body.limits.maxActiveMemories, 1)
+  assert.equal(liveWorkspaces.body.retention.memoryCycleDays, 7)
+  assert.equal(liveWorkspaces.body.retention.reviewBackFraction, 0.125)
+  clock += 7 * 24 * 60 * 60 * 1000
+  const afterCycle = await callApi(handler, 'GET', '/workspaces')
+  const liveRecord = afterCycle.body.workspaces.find(item => item.id === workspaceB.id)
+  assert.equal(liveRecord.activeCount, 0)
+  assert.equal(liveRecord.archivedCount, 1)
+  const liveMemories = await callApi(handler, 'GET', `/memories?workspaceId=${workspaceB.id}`)
+  assert.equal(liveMemories.body.total, 1)
+  assert.equal(liveMemories.body.memories[0].state, 'archived')
 
   // Export selected memories to an explicit file path.
   const exportFile = path.join(rootDir, 'exports', 'picked.json')
@@ -944,11 +1078,10 @@ test('batch endpoint updates selected memories independently and reports partial
   const other = makeWorkspace('ws-batch-other', 'Other Project')
   seedWorkspace(store, workspace)
   store.ensureWorkspace(other)
-  let maxActive = 10
   const handler = createMemoryApiHandler({
     store,
     workspaceRegistry: { list: () => [workspace, other] },
-    getConfig: () => ({ maxActiveMemories: maxActive }),
+    getConfig: () => ({ memoryCycleDays: 14, reviewBackFraction: 0.25 }),
     now: () => clock,
   })
   const create = async (workspaceId, title) => {
@@ -995,38 +1128,23 @@ test('batch endpoint updates selected memories independently and reports partial
   const repinned = await batch('pin', [m3.id])
   assert.equal(repinned.body.updated[0].pinned, true)
 
-  // Restoring respects capacity: the oldest unpinned active memory is
-  // archived. Final states are reported after every item has been processed.
-  maxActive = 2
+  // Restoring processes every item without evicting other memories.
   clock += 1000
   const singleRestore = await callApi(handler, 'POST', '/memory/restore', {
     body: { workspaceId: workspace.id, id: m1.id },
   })
   assert.equal(singleRestore.statusCode, 200)
-  assert.deepEqual(singleRestore.body.archivedIds, [m4.id])
   clock += 1000
   const restored = await batch('restore', [m1.id, m2.id])
   assert.equal(restored.statusCode, 200, JSON.stringify(restored.body))
   assert.deepEqual(restored.body.succeeded, [m1.id, m2.id])
-  assert.deepEqual(restored.body.archivedIds, [m1.id])
   assert.equal(restored.body.failed.length, 0)
   const m1Final = restored.body.updated.find(item => item.id === m1.id)
   const m2Final = restored.body.updated.find(item => item.id === m2.id)
-  assert.equal(m1Final.state, 'archived')
+  assert.equal(m1Final.state, 'active')
   assert.equal(m2Final.state, 'active')
   const activeAfterRestore = store.listMemories(workspace.id).map(memory => memory.id).sort()
-  assert.deepEqual(activeAfterRestore, [m2.id, m3.id].sort())
-
-  // A capacity refusal on one item is isolated and leaves that item unchanged.
-  await batch('archive', [m2.id])
-  const full = await batch('restore', [m2.id, m4.id])
-  assert.equal(full.statusCode, 200)
-  assert.deepEqual(full.body.succeeded, [m2.id, m4.id])
-  // m3 is pinned, so restoring m2 and then m4 can only evict m2 if the limit
-  // is reached; both restored memories are newer than the old unpinned ones.
-  const activeCap = store.listMemories(workspace.id)
-  assert.equal(activeCap.length, 2)
-  assert.equal(activeCap.some(memory => memory.id === m3.id && memory.pinned), true)
+  assert.deepEqual(activeAfterRestore, [m1.id, m2.id, m3.id, m4.id].sort())
 
   // Delete handles active and archived tiers in one batch.
   const deleted = await batch('delete', [m3.id, m1.id, 'ghost-id'])

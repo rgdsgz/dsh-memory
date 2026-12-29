@@ -1,8 +1,21 @@
 import z from '@deepseek-ai/schemastery'
 
 import { resolveEligibleWorkspace } from './lib/context.js'
+import {
+  DEFAULT_MEMORY_CYCLE_DAYS,
+  DEFAULT_REVIEW_BACK_FRACTION,
+  DEFAULT_VERIFICATION_CYCLE_SECONDS,
+  MEMORY_CYCLE_DAY_OPTIONS,
+  REVIEW_BACK_FRACTION_OPTIONS,
+  VERIFICATION_CYCLE_SECONDS_MAX,
+  VERIFICATION_CYCLE_SECONDS_MIN,
+  normalizeMemoryCycleDays,
+  normalizeReviewBackFraction,
+  normalizeVerificationCycleSeconds,
+  resolveMemoryCycleMs,
+} from './lib/forgetting.js'
 import { PROMPT_CONTEXT_NAME, PROMPT_CONTEXT_ORDER, renderMemoryContext } from './lib/prompt.js'
-import { DEFAULT_MAX_ACTIVE_MEMORIES, MemoryStore, defaultDataDir } from './lib/store.js'
+import { MemoryStore, defaultDataDir } from './lib/store.js'
 import { summarizeSession } from './lib/summarizer.js'
 import { currentModelSelection } from './lib/session-semantic.js'
 import { createMemoryTools } from './lib/tools.js'
@@ -18,12 +31,19 @@ export const Config = z.object({
     .default(true)
     .description('Summarize new conversation into workspace memory after turns using the current session model.')
     .volatile(),
-  maxActiveMemories: z.number()
-    .min(1)
-    .max(5000)
-    .step(1)
-    .default(DEFAULT_MAX_ACTIVE_MEMORIES)
-    .description('Maximum number of active (unarchived) memories per workspace. When the tier is full, the least-recently-updated unpinned memory is moved to the archive; pinned memories are never archived automatically.')
+  memoryCycleDays: z.union([...MEMORY_CYCLE_DAY_OPTIONS])
+    .default(DEFAULT_MEMORY_CYCLE_DAYS)
+    .description('Memory cycle in days (7, 14 or 28; default 14). A memory starts with full weight when written and is forgotten and archived at the end of the selected cycle unless reviewed.')
+    .volatile(),
+  reviewBackFraction: z.union([...REVIEW_BACK_FRACTION_OPTIONS])
+    .default(DEFAULT_REVIEW_BACK_FRACTION)
+    .description('How far a review moves a memory back along its forgetting curve: 1/8, 1/4 (default) or 1/3 of the selected cycle. Reviews are successful memory_search hits returned to the assistant, memory_read calls, and memory_save updates.')
+    .volatile(),
+  verificationCycleSeconds: z.number()
+    .min(0)
+    .max(VERIFICATION_CYCLE_SECONDS_MAX)
+    .default(DEFAULT_VERIFICATION_CYCLE_SECONDS)
+    .description(`Temporary verification override. When set to an integer from ${VERIFICATION_CYCLE_SECONDS_MIN} to ${VERIFICATION_CYCLE_SECONDS_MAX}, the forgetting cycle uses this many seconds instead of memoryCycleDays; 0 disables the override.`)
     .volatile(),
   semanticSearchEnabled: z.boolean()
     .default(false)
@@ -80,12 +100,11 @@ function warn(...args) {
  * fresh snapshot so a change applies without reloading the plugin.
  */
 export function readMemoryConfig(config = {}) {
-  const maxActive = Number(readConfig(config, 'maxActiveMemories'))
   return {
     autoSummarize: readConfig(config, 'autoSummarize') !== false,
-    maxActiveMemories: Number.isFinite(maxActive) && maxActive >= 1
-      ? Math.trunc(maxActive)
-      : DEFAULT_MAX_ACTIVE_MEMORIES,
+    memoryCycleDays: normalizeMemoryCycleDays(readConfig(config, 'memoryCycleDays')),
+    reviewBackFraction: normalizeReviewBackFraction(readConfig(config, 'reviewBackFraction')),
+    verificationCycleSeconds: normalizeVerificationCycleSeconds(readConfig(config, 'verificationCycleSeconds')),
     semanticSearchEnabled: readConfig(config, 'semanticSearchEnabled') === true,
     semanticSearchMode: readConfig(config, 'semanticSearchMode') === 'custom-api' ? 'custom-api' : 'session-model',
     embeddingProvider: readConfig(config, 'embeddingProvider') ?? 'none',
@@ -145,7 +164,11 @@ export function apply(ctx, config = {}) {
       try {
         const resolved = resolveEligibleWorkspace(workspaceRegistry, store, context?.session)
         if (!resolved.ok) return ''
-        return renderMemoryContext(store, resolved.workspace)
+        const current = getConfig()
+        return renderMemoryContext(store, resolved.workspace, {
+          cycleDays: current.memoryCycleDays,
+          cycleMs: resolveMemoryCycleMs(current),
+        })
       } catch (error) {
         warn('could not build memory context:', error?.message ?? error)
         return ''
@@ -199,7 +222,8 @@ export function apply(ctx, config = {}) {
           cursor,
           llm: ctx.llm,
           modelSelection,
-          maxActiveMemories: current.maxActiveMemories,
+          cycleDays: current.memoryCycleDays,
+          cycleMs: resolveMemoryCycleMs(current),
         })
       })
     } catch (error) {
