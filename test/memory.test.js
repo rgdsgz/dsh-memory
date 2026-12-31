@@ -821,12 +821,12 @@ test('native select controls and option popups use opaque DSH theme colors', () 
   assert.match(clientSource, /const selectStyle = \{[\s\S]*?color: 'var\(--dsw-alias-label-primary, CanvasText\)'[\s\S]*?background: 'var\(--dsw-alias-bg-layer-3, Canvas\)'/)
   assert.match(clientSource, /const optionStyle = \{[\s\S]*?color: 'var\(--dsw-alias-label-primary, CanvasText\)'[\s\S]*?background: 'var\(--dsw-alias-bg-layer-3, Canvas\)'/)
   // The workspace pickers (settings and dashboard hero) are searchable
-  // comboboxes instead of native selects; the remaining selects are filters
-  // and sorters.
-  assert.equal((clientSource.match(/h\('select'/g) || []).length, 8)
-  assert.equal((clientSource.match(/style: selectStyle/g) || []).length, 8)
-  assert.equal((clientSource.match(/h\('option'/g) || []).length, 18)
-  assert.equal((clientSource.match(/style: optionStyle/g) || []).length, 18)
+  // comboboxes instead of native selects; the remaining selects are filters,
+  // sorters, and the memory supplement workspace/provider/model fields.
+  assert.equal((clientSource.match(/h\('select'/g) || []).length, 10)
+  assert.equal((clientSource.match(/style: selectStyle/g) || []).length, 10)
+  assert.equal((clientSource.match(/h\('option'/g) || []).length, 19)
+  assert.equal((clientSource.match(/style: optionStyle/g) || []).length, 19)
 })
 
 test('memory dashboard requires a workspace selection and draws the star-map topology with a per-memory curve', () => {
@@ -890,7 +890,10 @@ test('memory UI exposes batch actions and sends them through one endpoint', () =
   assert.match(runBatch, /requestJson\('\/memories\/batch'/)
   assert.match(runBatch, /const wsId = workspaceId/)
   assert.match(runBatch, /if \(workspaceRef\.current !== wsId\) return/)
-  assert.match(clientSource, /\[\['archive', 'batchArchive'\], \['restore', 'batchRestore'\], \['pin', 'batchPin'\], \['unpin', 'batchUnpin'\]\]/)
+  assert.match(clientSource, /\[\['archive', 'batchArchive'\], \['pin', 'batchPin'\], \['unpin', 'batchUnpin'\]\]/)
+  // The settings browser lists active memories only, so batch restore is no
+  // longer offered there (archived memories are restored from the archive).
+  assert.doesNotMatch(clientSource, /\[\['archive', 'batchArchive'\], \['restore', 'batchRestore'\]/)
   assert.match(clientSource, /onClick: exportSelected,\s*\}, busyAction === 'export' \? t\('exporting'\) : tf\('batchExport'/)
   assert.match(clientSource, /onClick: \(\) => \{ void runBatch\('delete'\) \}/)
   // Batch buttons are enabled and counted per applicable action, and both

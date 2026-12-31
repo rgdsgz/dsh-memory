@@ -62,6 +62,18 @@ window.__ModuleLoader__.load({
         borderRadius: 8, background: 'rgba(128,128,128,0.06)',
       },
       batchButtons: { display: 'flex', flexWrap: 'wrap', gap: 6 },
+      memoryListWindow: {
+        height: 480, maxHeight: 480, width: '100%', overflowY: 'auto', overflowX: 'hidden',
+        overscrollBehavior: 'contain', marginTop: 6, padding: '2px 10px 10px',
+        border: '1px solid rgba(128,128,128,0.28)', borderRadius: 8,
+        background: 'rgba(128,128,128,0.03)', boxSizing: 'border-box',
+        scrollbarWidth: 'thin', scrollbarColor: 'rgba(148,163,184,0.45) transparent',
+      },
+      archiveBatchBar: {
+        marginTop: 10, padding: '8px 10px', border: '1px dashed rgba(128,128,128,0.4)',
+        borderRadius: 8, background: 'rgba(128,128,128,0.06)',
+        display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between',
+      },
       item: {
         display: 'flex', alignItems: 'flex-start', gap: 9, padding: '8px 10px',
         border: '1px solid rgba(128,128,128,0.28)', borderRadius: 8, marginTop: 8,
@@ -274,8 +286,58 @@ window.__ModuleLoader__.load({
       return 'middle'
     }
 
-    function workspaceDisplayName(item) {
-      return String((item && (item.title || item.path || item.id)) || '')
+    const UNNAMED_WORKSPACE_FALLBACK = '未命名工作区'
+
+    function workspaceDisplayName(item, unnamedLabel) {
+      if (!item) return ''
+      if (typeof item.label === 'string' && item.label) return item.label
+      const fallback = unnamedLabel === undefined || unnamedLabel === null || unnamedLabel === ''
+        ? UNNAMED_WORKSPACE_FALLBACK
+        : String(unnamedLabel)
+      const title = typeof item.title === 'string' ? item.title.trim() : ''
+      const path = typeof item.path === 'string' ? item.path.trim() : ''
+      if (title) return title
+      if (path) return path
+      return fallback
+    }
+
+    // Give unnamed workspaces a readable label and a short ordinal (#1, #2, …)
+    // when several of them exist. A workspace id is never used as a name.
+    function withWorkspaceLabels(items, unnamedLabel) {
+      const list = Array.isArray(items) ? items : []
+      const isUnnamed = item => {
+        if (!item) return false
+        const title = typeof item.title === 'string' ? item.title.trim() : ''
+        const path = typeof item.path === 'string' ? item.path.trim() : ''
+        return !title && !path
+      }
+      const unnamedTotal = list.filter(isUnnamed).length
+      let unnamedIndex = 0
+      return list.map(item => {
+        if (!item) return item
+        const base = workspaceDisplayName(item, unnamedLabel)
+        if (!isUnnamed(item) || unnamedTotal <= 1) return { ...item, label: base }
+        unnamedIndex += 1
+        return { ...item, label: base + ' #' + unnamedIndex }
+      })
+    }
+
+    // Keep only archive selections that still point at archived memories that
+    // are currently listed for the same workspace group.
+    function pruneArchiveSelection(selection, groups) {
+      const source = selection && typeof selection === 'object' ? selection : {}
+      const next = {}
+      let changed = false
+      for (const group of Array.isArray(groups) ? groups : []) {
+        const current = Array.isArray(source[group.id]) ? source[group.id] : []
+        if (current.length === 0) continue
+        const available = new Set((Array.isArray(group.memories) ? group.memories : []).map(memory => memory.id))
+        const kept = current.filter(id => available.has(id))
+        if (kept.length > 0) next[group.id] = kept
+        if (kept.length !== current.length) changed = true
+      }
+      if (Object.keys(next).length !== Object.keys(source).length) changed = true
+      return changed ? next : source
     }
 
     function filterWorkspaceList(items, query) {
@@ -283,7 +345,7 @@ window.__ModuleLoader__.load({
       const raw = String(query === null || query === undefined ? '' : query).trim()
       if (!raw) return list.slice()
       const token = raw.toLowerCase()
-      return list.filter(item => item && [item.title, item.path, item.id]
+      return list.filter(item => item && [item.title, item.path, item.id, item.label]
         .some(value => String(value === null || value === undefined ? '' : value).toLowerCase().includes(token)))
     }
 
@@ -806,7 +868,7 @@ window.__ModuleLoader__.load({
         autoLabel: 'Automatically summarize new conversation',
         autoHint: 'Runs after each turn using the current session model. Changes apply to the next turn.',
         retentionHeading: 'Memory cycle and review',
-        retentionHint: 'Memories start decaying from the moment they are written. The selected cycle is the full forgetting horizon: weight starts at 1 and decays along the power-law curve, keeping a 5% residual (0.05) at the end of the cycle, when the memory is archived automatically. Reviewing a memory moves its point back along the curve by the chosen fraction of the cycle. Pinned memories are never forgotten. Archived memories are hidden from assistant tools and the automatic memory index; they stay here for you to inspect, edit, restore, export or delete.',
+        retentionHint: 'Memories start decaying from the moment they are written. The selected cycle is the full forgetting horizon: weight starts at 1 and decays along the power-law curve, keeping a 5% residual (0.05) at the end of the cycle, when the memory is archived automatically. Reviewing a memory moves its point back along the curve by the chosen fraction of the cycle. Pinned memories are never forgotten. Archived memories are hidden from assistant tools, the automatic memory index, the dashboard and the main memory list; they appear only in the Memory archive area, where you can inspect, restore or permanently delete them.',
         retentionCycleLabel: 'Memory cycle',
         retentionCycle7: '7 days',
         retentionCycle14: '14 days (default)',
@@ -949,6 +1011,70 @@ window.__ModuleLoader__.load({
         errFileTooBig: 'The selected file is larger than 32 MB.',
         dashboardOpen: 'Memory dashboard',
         dashboardBack: 'Back to settings',
+        archiveOpen: 'Memory archive',
+        archiveBack: 'Back to settings',
+        unnamedWorkspace: 'Unnamed workspace',
+        workspaceActionArchive: 'Archive workspace',
+        workspaceActionDelete: 'Delete workspace',
+        workspaceArchivedNotice: 'Workspace “{name}” archived. It is hidden from the workspace list, dashboard and assistant; its memories stay in the memory archive area.',
+        workspaceDeletedNotice: 'Workspace “{name}” deleted permanently: {count} memory(ies) removed from this computer.',
+        workspaceDeleteConfirm: 'Delete workspace “{name}” and all of its {count} memories permanently? Only the memory data on this computer is removed (the DSH workspace, sessions and files stay untouched). This cannot be undone, and the workspace stays hidden until new memories are produced again.',
+        archiveHeading: 'Memory archive',
+        archiveNote: 'Archived workspaces and individually archived memories are grouped by workspace here. They are hidden from assistant tools, the automatic memory index, the dashboard and the settings memory list. Restoring a workspace brings it back to the workspace list; memories already archived one by one stay archived.',
+        archiveLoading: 'Loading archive…',
+        archiveLoadFailed: 'Could not load the archive.',
+        archiveEmpty: 'No archived memories or workspaces yet.',
+        archiveCount: '{count} archived',
+        archiveWorkspaceArchivedBadge: 'Workspace archived',
+        archiveRestoreWorkspace: 'Restore workspace',
+        archiveDeleteWorkspace: 'Delete workspace permanently',
+        archiveRestoreWorkspaceNote: 'Restoring the workspace makes it available to the assistant and workspace lists again. Individually archived memories stay here.',
+        archiveEmptyWorkspace: 'This archived workspace has no memories.',
+        archiveDeleteMemory: 'Delete permanently',
+        archiveWorkspaceRestored: 'Workspace “{name}” restored.',
+        archiveSelectAll: 'Select all in this group',
+        archiveBatchRestore: 'Restore selected ({count})',
+        archiveBatchDelete: 'Delete selected permanently ({count})',
+        archiveBatchDeleteConfirm: 'Permanently delete the {count} selected archived memories in workspace “{name}”? They will disappear from assistant search and cannot be recalled again. This cannot be undone.',
+        archiveBatchRestored: 'Restored {count} memory(ies) to the workspace memory list.',
+        archiveBatchDeleted: 'Permanently deleted {count} memory(ies).',
+        archiveWholeBatchHint: 'A whole-archived workspace can only be restored with “Restore workspace”; memories here can only be permanently deleted, one by one or in bulk.',
+        supplementOpen: 'Memory supplement',
+        supplementBack: 'Back to settings',
+        supplementHeading: 'Memory supplement',
+        supplementNote: 'Create initial memories for a workspace that has no memories yet. Use one or more sessions created before the plugin was installed; archived, deleted, subagent, side, and supplement sessions are skipped, and the workspace must have at least one usable session.',
+        supplementWorkspaceLabel: 'Workspace',
+        supplementWorkspaceSelect: 'Select a workspace…',
+        supplementWorkspaceEmpty: 'No workspace needs memory supplement.',
+        supplementWorkspaceSessions: '{count} usable session(s)',
+        supplementNoSessions: 'Please check the workspace or session status first.',
+        supplementModelLabel: 'DSH model',
+        supplementProviderLabel: 'Provider',
+        supplementModelSelectLabel: 'Model',
+        supplementNoModels: 'No available DSH model was found in this session.',
+        supplementModelsLoading: 'Loading DSH models…',
+        supplementModelsFailed: 'Could not load DSH models.',
+        supplementModeLabel: 'Supplement mode',
+        supplementModeDirect: 'Direct summary (default)',
+        supplementModeDirectHint: 'Reads old sessions that have no memories and asks the selected model to save initial memories.',
+        supplementModeAgent: 'Agent enters the workspace',
+        supplementModeAgentHint: 'Starts a separate agent in this workspace; it inspects the project and saves memories itself, without reading old sessions.',
+        supplementStart: 'Start supplement',
+        supplementRunning: 'Supplementing…',
+        supplementRunningHint: 'Summarizing… The time depends on the size of the workspace. You can leave this page and come back later to check.',
+        supplementStartBusy: 'Starting…',
+        supplementCancel: 'Stop supplement',
+        supplementProgressSessions: '{done}/{total} sessions processed · created {created} · updated {updated}',
+        supplementProgressAgent: 'The agent is working in the workspace…',
+        supplementDone: 'Supplement complete: created {created}, updated {updated}, skipped {skipped}.',
+        supplementPartial: 'Supplement finished with {failed} failed session(s): created {created}, updated {updated}.',
+        supplementFailed: 'Memory supplement failed. See the error list below.',
+        supplementCancelled: 'Supplement stopped. Memories saved before stopping are kept.',
+        supplementInProgress: 'A supplement is already running for this workspace.',
+        supplementUnavailable: 'Memory supplement is not available in this session.',
+        supplementModelUnavailable: 'The selected model is unavailable.',
+        supplementErrors: 'Sessions that could not be supplemented',
+        supplementRefresh: 'Refresh',
         dashboardTitle: 'Memory dashboard',
         dashboardSubtitle: 'Pick a workspace first, then see a topology centered on it: each session extends outward as an arm, and the newer a memory the closer it sits to the center. Click a memory to reveal its own forgetting curve on the right. The dashboard is read-only and never counts as a review.',
         dashboardWorkspaceLabel: 'Workspace',
@@ -1070,7 +1196,7 @@ window.__ModuleLoader__.load({
         autoLabel: '自动总结新对话',
         autoHint: '每轮对话结束后用当前会话的模型自动总结，修改在下一轮生效。',
         retentionHeading: '记忆周期与复习',
-        retentionHint: '记忆从写入那一刻开始衰减。所选周期就是完整遗忘期限：权重从 1 开始沿幂律曲线衰减，到周期结束时保留 5% 残值（0.05），记忆会自动移入归档区。复习会把该记忆在曲线上的位置往回移动所选周期的一个比例。固定记忆永不被自动遗忘。归档记忆不会提供给助手的记忆工具，也不会进入自动记忆索引；它们仍保留在设置页中，供你查看、编辑、恢复、导出或删除。',
+        retentionHint: '记忆从写入那一刻开始衰减。所选周期就是完整遗忘期限：权重从 1 开始沿幂律曲线衰减，到周期结束时保留 5% 残值（0.05），记忆会自动移入归档区。复习会把该记忆在曲线上的位置往回移动所选周期的一个比例。固定记忆永不被自动遗忘。归档记忆不会提供给助手的记忆工具，也不会进入自动记忆索引、仪表盘或主记忆列表；它们只显示在「记忆归档区」，供你查看、恢复或彻底删除。',
         retentionCycleLabel: '记忆周期',
         retentionCycle7: '7 天',
         retentionCycle14: '14 天（默认）',
@@ -1213,6 +1339,70 @@ window.__ModuleLoader__.load({
         errFileTooBig: '所选文件超过 32 MB。',
         dashboardOpen: '记忆仪表盘',
         dashboardBack: '返回设置',
+        archiveOpen: '记忆归档区',
+        archiveBack: '返回设置',
+        unnamedWorkspace: '未命名工作区',
+        workspaceActionArchive: '归档工作区',
+        workspaceActionDelete: '删除工作区',
+        workspaceArchivedNotice: '工作区「{name}」已归档：已从工作区列表、仪表盘与助手中隐藏，其中的记忆仍保留在记忆归档区。',
+        workspaceDeletedNotice: '已彻底删除工作区「{name}」，共从本机移除 {count} 条记忆。',
+        workspaceDeleteConfirm: '彻底删除工作区「{name}」及其全部 {count} 条记忆？此操作只移除本机上的记忆数据（不会删除 DSH 工作区、会话或文件），无法撤销；工作区会保持隐藏，直到再次产生新记忆才会重新出现。',
+        archiveHeading: '记忆归档区',
+        archiveNote: '整区归档的工作区与单独归档的记忆会按工作区集中显示在这里。它们不会提供给助手工具、自动记忆索引、仪表盘和设置页记忆列表。恢复工作区后它会重新出现在工作区列表；此前单独归档的记忆仍留在归档区。',
+        archiveLoading: '正在读取归档区…',
+        archiveLoadFailed: '无法读取归档区。',
+        archiveEmpty: '归档区里还没有已归档的记忆或工作区。',
+        archiveCount: '共 {count} 条归档记忆',
+        archiveWorkspaceArchivedBadge: '工作区已归档',
+        archiveRestoreWorkspace: '恢复工作区',
+        archiveDeleteWorkspace: '彻底删除工作区',
+        archiveRestoreWorkspaceNote: '恢复工作区后，它会重新出现在工作区列表并可被助手使用；此前单独归档的记忆仍留在归档区。',
+        archiveEmptyWorkspace: '这个已归档的工作区没有记忆。',
+        archiveDeleteMemory: '彻底删除',
+        archiveWorkspaceRestored: '工作区「{name}」已恢复。',
+        archiveSelectAll: '全选本组',
+        archiveBatchRestore: '批量恢复（{count}）',
+        archiveBatchDelete: '批量彻底删除（{count}）',
+        archiveBatchDeleteConfirm: '确定永久删除工作区「{name}」归档区中选中的 {count} 条记忆吗？删除后助手将无法再检索或回忆它们，此操作无法撤销。',
+        archiveBatchRestored: '已恢复 {count} 条记忆，它们已回到工作区记忆列表。',
+        archiveBatchDeleted: '已彻底删除 {count} 条记忆。',
+        archiveWholeBatchHint: '整区归档的工作区只能通过「恢复工作区」整体恢复；这里的记忆只能逐条或批量彻底删除。',
+        supplementOpen: '记忆补充',
+        supplementBack: '返回设置',
+        supplementHeading: '记忆补充',
+        supplementNote: '为还没有任何记忆的工作区补充初始记忆。会读取安装本插件之前创建的旧会话；已归档、已删除、子代理、侧边会话以及记忆补充自己产生的会话会被跳过，并且该工作区至少要有一个可用会话。',
+        supplementWorkspaceLabel: '工作区',
+        supplementWorkspaceSelect: '请选择工作区…',
+        supplementWorkspaceEmpty: '没有需要补充记忆的工作区。',
+        supplementWorkspaceSessions: '可用会话 {count} 个',
+        supplementNoSessions: '请先检查工作区或会话状态',
+        supplementModelLabel: 'DSH 模型',
+        supplementProviderLabel: '提供方',
+        supplementModelSelectLabel: '模型',
+        supplementNoModels: '当前会话没有可用的 DSH 模型。',
+        supplementModelsLoading: '正在读取 DSH 模型…',
+        supplementModelsFailed: '读取 DSH 模型失败。',
+        supplementModeLabel: '补充方式',
+        supplementModeDirect: '直接总结（默认）',
+        supplementModeDirectHint: '读取没有记忆的旧会话，交给所选模型总结并保存初始记忆。',
+        supplementModeAgent: '由 Agent 进入工作区补充',
+        supplementModeAgentHint: '在本工作区启动一个独立 Agent，由它检查项目并自行保存记忆，不读取旧会话。',
+        supplementStart: '开始补充',
+        supplementRunning: '补充中…',
+        supplementRunningHint: '正在总结中，速度由工作区体量决定，可以退出此页面，稍后来查看',
+        supplementStartBusy: '启动中…',
+        supplementCancel: '停止补充',
+        supplementProgressSessions: '已处理 {done}/{total} 个会话 · 新建 {created} · 更新 {updated}',
+        supplementProgressAgent: 'Agent 正在工作区中补充记忆…',
+        supplementDone: '补充完成：新建 {created} 条，更新 {updated} 条，跳过 {skipped} 条。',
+        supplementPartial: '补充结束，有 {failed} 个会话失败：新建 {created} 条，更新 {updated} 条。',
+        supplementFailed: '记忆补充失败，请查看下方错误列表。',
+        supplementCancelled: '补充已停止，停止前保存的记忆会保留。',
+        supplementInProgress: '这个工作区已经有补充任务在运行。',
+        supplementUnavailable: '当前会话无法使用记忆补充。',
+        supplementModelUnavailable: '所选模型当前不可用。',
+        supplementErrors: '未能补充的会话',
+        supplementRefresh: '刷新',
         dashboardTitle: '记忆仪表盘',
         dashboardSubtitle: '先选择工作区，再查看以工作区为中心的记忆拓扑：不同会话的分支从中心向四周延伸，记忆越新离中心越近；点击某条记忆后，在右侧查看这条记忆自己的遗忘曲线。仪表盘只读，不会算作复习。',
         dashboardWorkspaceLabel: '工作区',
@@ -1411,6 +1601,8 @@ window.__ModuleLoader__.load({
       dashboardNodeLabel,
       dashboardSessionShort,
       workspaceDisplayName,
+      withWorkspaceLabels,
+      pruneArchiveSelection,
       filterWorkspaceList,
       pickerReduce,
       dashboardMemoryTitle,
@@ -1480,7 +1672,33 @@ window.__ModuleLoader__.load({
           const [dashPinned, setDashPinned] = useState(false)
           const [dashSort, setDashSort] = useState('urgency')
 
-          const [stateFilter, setStateFilter] = useState('all')
+          const [workspaceNotice, setWorkspaceNotice] = useState('')
+          const [workspaceError, setWorkspaceError] = useState('')
+          const [workspaceBusy, setWorkspaceBusy] = useState('')
+          const [archiveGroups, setArchiveGroups] = useState([])
+          const [archiveLoading, setArchiveLoading] = useState(false)
+          const [archiveLoaded, setArchiveLoaded] = useState(false)
+          const [archiveError, setArchiveError] = useState('')
+          const [archiveNotice, setArchiveNotice] = useState('')
+          const [archiveActionError, setArchiveActionError] = useState('')
+          const [archiveBusy, setArchiveBusy] = useState('')
+          const [archiveTick, setArchiveTick] = useState(0)
+          const [archiveSelected, setArchiveSelected] = useState(() => ({}))
+          const [supplementWorkspaces, setSupplementWorkspaces] = useState([])
+          const [supplementWorkspacesLoading, setSupplementWorkspacesLoading] = useState(false)
+          const [supplementWorkspacesError, setSupplementWorkspacesError] = useState('')
+          const [supplementWorkspaceId, setSupplementWorkspaceId] = useState('')
+          const [supplementProviders, setSupplementProviders] = useState([])
+          const [supplementModelsLoading, setSupplementModelsLoading] = useState(false)
+          const [supplementModelsError, setSupplementModelsError] = useState('')
+          const [supplementProvider, setSupplementProvider] = useState('')
+          const [supplementModel, setSupplementModel] = useState('')
+          const [supplementMode, setSupplementMode] = useState('direct')
+          const [supplementJob, setSupplementJob] = useState(null)
+          const [supplementStarting, setSupplementStarting] = useState(false)
+          const [supplementError, setSupplementError] = useState('')
+          const [supplementNotice, setSupplementNotice] = useState('')
+          const [supplementRefreshTick, setSupplementRefreshTick] = useState(0)
           const [typeFilter, setTypeFilter] = useState('all')
           const [queryInput, setQueryInput] = useState('')
           const [query, setQuery] = useState('')
@@ -1511,6 +1729,7 @@ window.__ModuleLoader__.load({
           const fileInputRef = useRef(null)
           const dashRemainRef = useRef(15)
           const dashListRef = useRef(null)
+          const supplementPreviousStatusRef = useRef('')
 
           useEffect(() => {
             if (!form || typeof form.subscribe !== 'function') return undefined
@@ -1602,6 +1821,135 @@ window.__ModuleLoader__.load({
             return () => window.clearInterval(timer)
           }, [view, dashboardWorkspaceId])
 
+          useEffect(() => {
+            if (view !== 'archive') return undefined
+            let cancelled = false
+            setArchiveLoading(true)
+            setArchiveError('')
+            setArchiveActionError('')
+              requestJson('/archive')
+              .then(data => {
+                if (cancelled) return
+                const groups = Array.isArray(data.groups) ? data.groups : []
+                setArchiveGroups(groups)
+                setArchiveSelected(previous => pruneArchiveSelection(previous, groups))
+                setArchiveLoaded(true)
+              })
+              .catch(caught => {
+                if (cancelled) return
+                setArchiveError(caught?.message || t('archiveLoadFailed'))
+                setArchiveLoaded(true)
+              })
+              .finally(() => {
+                if (!cancelled) setArchiveLoading(false)
+              })
+            return () => { cancelled = true }
+          }, [view, archiveTick])
+
+          useEffect(() => {
+            if (view !== 'supplement') return undefined
+            let cancelled = false
+            setSupplementWorkspacesLoading(true)
+            setSupplementWorkspacesError('')
+            setSupplementModelsLoading(true)
+            setSupplementModelsError('')
+            requestJson('/supplement/workspaces')
+              .then(data => {
+                if (cancelled) return
+                const list = Array.isArray(data.workspaces) ? data.workspaces : []
+                setSupplementWorkspaces(list)
+                setSupplementWorkspaceId(previous => (previous && list.some(item => item.id === previous) ? previous : ''))
+              })
+              .catch(caught => {
+                if (!cancelled) setSupplementWorkspacesError(caught?.message || t('saveFailed'))
+              })
+              .finally(() => {
+                if (!cancelled) setSupplementWorkspacesLoading(false)
+              })
+            requestJson('/supplement/models')
+              .then(data => {
+                if (cancelled) return
+                const providers = (Array.isArray(data.providers) ? data.providers : [])
+                  .filter(provider => provider && Array.isArray(provider.models) && provider.models.length > 0)
+                setSupplementProviders(providers)
+                setSupplementProvider(previous => (
+                  previous && providers.some(provider => provider.id === previous)
+                    ? previous
+                    : (providers[0]?.id || '')
+                ))
+              })
+              .catch(caught => {
+                if (!cancelled) setSupplementModelsError(caught?.message || t('supplementModelsFailed'))
+              })
+              .finally(() => {
+                if (!cancelled) setSupplementModelsLoading(false)
+              })
+            return () => { cancelled = true }
+          }, [view, supplementRefreshTick])
+
+          useEffect(() => {
+            if (!supplementProvider) {
+              setSupplementModel('')
+              return
+            }
+            const provider = supplementProviders.find(item => item.id === supplementProvider)
+            const models = Array.isArray(provider?.models) ? provider.models : []
+            setSupplementModel(previous => (
+              previous && models.some(model => model.id === previous) ? previous : (models[0]?.id || '')
+            ))
+          }, [supplementProvider, supplementProviders])
+
+          useEffect(() => {
+            if (view !== 'supplement' || !supplementJob || supplementJob.status !== 'running') return undefined
+            let cancelled = false
+            const poll = async () => {
+              try {
+                const data = await requestJson(`/supplement/status?jobId=${encodeURIComponent(supplementJob.id)}`)
+                if (cancelled || !data?.job) return
+                setSupplementJob(previous => (previous && previous.id === data.job.id ? { ...previous, ...data.job } : data.job))
+              } catch {
+                // Keep the last known progress; the next poll retries.
+              }
+            }
+            const timer = window.setInterval(poll, 1500)
+            return () => {
+              cancelled = true
+              window.clearInterval(timer)
+            }
+          }, [view, supplementJob?.id, supplementJob?.status])
+
+          useEffect(() => {
+            if (!supplementJob) return
+            if (supplementJob.status === 'running') {
+              supplementPreviousStatusRef.current = 'running'
+              return
+            }
+            if (supplementPreviousStatusRef.current !== 'running') {
+              supplementPreviousStatusRef.current = supplementJob.status
+              return
+            }
+            supplementPreviousStatusRef.current = supplementJob.status
+            if (supplementJob.status === 'completed') {
+              setSupplementNotice(tf('supplementDone', {
+                created: supplementJob.created,
+                updated: supplementJob.updated,
+                skipped: supplementJob.skipped,
+              }))
+            } else if (supplementJob.status === 'partial') {
+              setSupplementNotice(tf('supplementPartial', {
+                created: supplementJob.created,
+                updated: supplementJob.updated,
+                failed: supplementJob.failedSessions,
+              }))
+            } else if (supplementJob.status === 'cancelled') {
+              setSupplementNotice(t('supplementCancelled'))
+            } else {
+              setSupplementError(t('supplementFailed'))
+            }
+            setSupplementRefreshTick(value => value + 1)
+            void loadWorkspaces()
+          }, [supplementJob?.status, supplementJob?.id])
+
           // Switching workspaces resets per-workspace UI state.
           useEffect(() => {
             detailRequestRef.current += 1
@@ -1622,7 +1970,6 @@ window.__ModuleLoader__.load({
             setBatchError('')
             setQueryInput('')
             setQuery('')
-            setStateFilter('all')
             setTypeFilter('all')
             setExportPath('')
             setImportFile(null)
@@ -1640,7 +1987,9 @@ window.__ModuleLoader__.load({
             let cancelled = false
             setListLoading(true)
             setListError('')
-            const params = new URLSearchParams({ workspaceId, state: stateFilter })
+            // The settings browser only lists active memories; archived
+            // memories live in the dedicated memory archive area.
+            const params = new URLSearchParams({ workspaceId, state: 'active' })
             if (typeFilter !== 'all') params.set('type', typeFilter)
             if (query) {
               params.set('query', query)
@@ -1674,7 +2023,7 @@ window.__ModuleLoader__.load({
                 if (!cancelled) setListLoading(false)
               })
             return () => { cancelled = true }
-          }, [workspaceId, stateFilter, typeFilter, query, semantic, requestTick])
+          }, [workspaceId, typeFilter, query, semantic, requestTick])
 
           const [actionNotice, setActionNotice] = useState('')
           const [actionError, setActionError] = useState('')
@@ -1694,7 +2043,231 @@ window.__ModuleLoader__.load({
             await loadWorkspaces(workspaceId)
           }
 
+          async function archiveSelectedWorkspace() {
+            if (!workspaceId || workspaceBusy) return
+            const wsId = workspaceId
+            const labeled = withWorkspaceLabels(workspaces, t('unnamedWorkspace')).find(item => item.id === wsId)
+            const name = workspaceLabel(labeled || workspace || { id: wsId })
+            setWorkspaceNotice('')
+            setWorkspaceError('')
+            setWorkspaceBusy('archive')
+            try {
+              await requestJson('/workspace/archive', { method: 'POST', body: { workspaceId: wsId } })
+              setWorkspaceNotice(tf('workspaceArchivedNotice', { name }))
+              await loadWorkspaces()
+            } catch (caught) {
+              setWorkspaceError(caught?.message || String(caught))
+            } finally {
+              setWorkspaceBusy('')
+            }
+          }
+
+          async function deleteSelectedWorkspace() {
+            if (!workspaceId || workspaceBusy) return
+            const wsId = workspaceId
+            const target = workspace
+            const labeled = withWorkspaceLabels(workspaces, t('unnamedWorkspace')).find(item => item.id === wsId)
+            const name = workspaceLabel(labeled || target || { id: wsId })
+            const count = target ? (Number(target.activeCount) || 0) + (Number(target.archivedCount) || 0) : 0
+            let confirmed = false
+            try {
+              confirmed = window.confirm(tf('workspaceDeleteConfirm', { name, count }))
+            } catch {
+              confirmed = false
+            }
+            if (!confirmed) return
+            setWorkspaceNotice('')
+            setWorkspaceError('')
+            setWorkspaceBusy('delete')
+            try {
+              const data = await requestJson('/workspace/delete', { method: 'POST', body: { workspaceId: wsId } })
+              setWorkspaceNotice(tf('workspaceDeletedNotice', { name, count: Number(data.removed) || 0 }))
+              setDetail(null)
+              setIsNew(false)
+              setSelected(new Set())
+              await loadWorkspaces()
+            } catch (caught) {
+              setWorkspaceError(caught?.message || String(caught))
+            } finally {
+              setWorkspaceBusy('')
+            }
+          }
+
+          function archiveGroupLabel(group) {
+            const labeled = withWorkspaceLabels(archiveGroups, t('unnamedWorkspace')).find(item => item.id === group.id)
+            return workspaceDisplayName(labeled || group, t('unnamedWorkspace'))
+          }
+
+          async function restoreArchivedWorkspace(group) {
+            if (!group || archiveBusy) return
+            const name = archiveGroupLabel(group)
+            setArchiveNotice('')
+            setArchiveActionError('')
+            setArchiveBusy('restore-workspace:' + group.id)
+            try {
+              await requestJson('/workspace/restore', { method: 'POST', body: { workspaceId: group.id } })
+              setArchiveNotice(tf('archiveWorkspaceRestored', { name }))
+              await loadWorkspaces()
+              setArchiveTick(value => value + 1)
+            } catch (caught) {
+              setArchiveActionError(caught?.message || String(caught))
+            } finally {
+              setArchiveBusy('')
+            }
+          }
+
+          async function deleteArchivedWorkspace(group) {
+            if (!group || archiveBusy) return
+            const name = archiveGroupLabel(group)
+            let confirmed = false
+            try {
+              confirmed = window.confirm(tf('workspaceDeleteConfirm', {
+                name,
+                count: Number(group.totalArchived) || 0,
+              }))
+            } catch {
+              confirmed = false
+            }
+            if (!confirmed) return
+            setArchiveNotice('')
+            setArchiveActionError('')
+            setArchiveBusy('delete-workspace:' + group.id)
+            try {
+              const data = await requestJson('/workspace/delete', { method: 'POST', body: { workspaceId: group.id } })
+              setArchiveNotice(tf('workspaceDeletedNotice', { name, count: Number(data.removed) || 0 }))
+              await loadWorkspaces()
+              setArchiveTick(value => value + 1)
+            } catch (caught) {
+              setArchiveActionError(caught?.message || String(caught))
+            } finally {
+              setArchiveBusy('')
+            }
+          }
+
+          async function restoreArchivedMemory(group, memory) {
+            if (!group || !memory || archiveBusy) return
+            setArchiveNotice('')
+            setArchiveActionError('')
+            setArchiveBusy('restore-memory:' + memory.id)
+            try {
+              await requestJson('/memory/restore', { method: 'POST', body: { workspaceId: group.id, id: memory.id } })
+              setArchiveNotice(t('memoryRestored'))
+              await loadWorkspaces(workspaceId || undefined)
+              setArchiveTick(value => value + 1)
+            } catch (caught) {
+              setArchiveActionError(caught?.message || String(caught))
+            } finally {
+              setArchiveBusy('')
+            }
+          }
+
+          async function deleteArchivedMemory(group, memory) {
+            if (!group || !memory || archiveBusy) return
+            let confirmed = false
+            try {
+              confirmed = window.confirm(t('confirmDelete'))
+            } catch {
+              confirmed = false
+            }
+            if (!confirmed) return
+            setArchiveNotice('')
+            setArchiveActionError('')
+            setArchiveBusy('delete-memory:' + memory.id)
+            try {
+              await requestJson('/memory/delete', {
+                method: 'POST',
+                body: { workspaceId: group.id, id: memory.id, state: 'any' },
+              })
+              setArchiveNotice(t('memoryDeleted'))
+              await loadWorkspaces(workspaceId || undefined)
+              setArchiveTick(value => value + 1)
+            } catch (caught) {
+              setArchiveActionError(caught?.message || String(caught))
+            } finally {
+              setArchiveBusy('')
+            }
+          }
+
+          function archiveSelectionFor(groupId) {
+            const ids = archiveSelected[groupId]
+            return Array.isArray(ids) ? ids : []
+          }
+
+          function toggleArchiveSelected(groupId, id) {
+            setArchiveSelected(previous => {
+              const current = Array.isArray(previous[groupId]) ? previous[groupId] : []
+              const next = current.includes(id) ? current.filter(item => item !== id) : [...current, id]
+              return { ...previous, [groupId]: next }
+            })
+          }
+
+          function toggleArchiveGroupSelected(groupId, ids) {
+            setArchiveSelected(previous => {
+              const current = Array.isArray(previous[groupId]) ? previous[groupId] : []
+              const allSelected = ids.length > 0 && ids.every(id => current.includes(id))
+              return { ...previous, [groupId]: allSelected ? [] : ids.slice() }
+            })
+          }
+
+          function dropArchiveSelection(groupId, doneIds) {
+            setArchiveSelected(previous => {
+              const current = Array.isArray(previous[groupId]) ? previous[groupId] : []
+              const next = current.filter(id => !doneIds.includes(id))
+              return { ...previous, [groupId]: next }
+            })
+          }
+
+          async function runArchiveBatch(group, action) {
+            if (!group || archiveBusy) return
+            if (action !== 'restore' && action !== 'delete') return
+            const whole = group.wholeArchived === true
+            if (action === 'restore' && whole) return
+            const memories = Array.isArray(group.memories) ? group.memories : []
+            const available = new Set(memories.map(memory => memory.id))
+            const ids = archiveSelectionFor(group.id).filter(id => available.has(id))
+            if (ids.length === 0) return
+            const name = archiveGroupLabel(group)
+            if (action === 'delete') {
+              let confirmed = false
+              try {
+                confirmed = window.confirm(tf('archiveBatchDeleteConfirm', { name, count: ids.length }))
+              } catch {
+                confirmed = false
+              }
+              if (!confirmed) return
+            }
+            setArchiveNotice('')
+            setArchiveActionError('')
+            setArchiveBusy('batch-' + action + ':' + group.id)
+            try {
+              const data = await requestJson('/memories/batch', {
+                method: 'POST',
+                body: { workspaceId: group.id, action, ids },
+              })
+              const succeeded = Array.isArray(data.succeeded) ? data.succeeded : []
+              const failed = Array.isArray(data.failed) ? data.failed : []
+              if (succeeded.length > 0) {
+                dropArchiveSelection(group.id, succeeded)
+                if (failed.length === 0) {
+                  setArchiveNotice(tf(action === 'restore' ? 'archiveBatchRestored' : 'archiveBatchDeleted', { count: succeeded.length }))
+                }
+              }
+              if (failed.length > 0) {
+                const first = failed[0] || {}
+                const reason = first.message || first.code || ''
+                setArchiveActionError(tf('batchFailed', { ok: succeeded.length, failed: failed.length, reason }))
+              }
+              await loadWorkspaces(workspaceId || undefined)
+              setArchiveTick(value => value + 1)
+            } catch (caught) {
+              setArchiveActionError(caught?.message || String(caught))
+            } finally {
+              setArchiveBusy('')
+            }
+          }
+
           const workspace = workspaces.find(item => item.id === workspaceId) || null
+          const workspaceChoices = withWorkspaceLabels(workspaces, t('unnamedWorkspace'))
           const semanticMeta = apiMeta.semantic || null
           const semanticCustomReady = Boolean(semanticMeta && semanticMeta.enabled && semanticMeta.mode === 'custom-api' && semanticMeta.configured)
 
@@ -2119,7 +2692,7 @@ window.__ModuleLoader__.load({
           }
 
           function workspaceLabel(item) {
-            const name = item.title || item.path || item.id
+            const name = workspaceDisplayName(item, t('unnamedWorkspace'))
             return item.title && item.path ? `${name} — ${item.path}` : name
           }
 
@@ -2259,7 +2832,7 @@ window.__ModuleLoader__.load({
             },
               listMemories.length > 0 && h('span', { style: { ...s.hint, marginTop: 0, marginBottom: 6 } }, tf('batchHint', { count: selected.size })),
               listMemories.length > 0 && h('div', { style: s.batchButtons },
-                [['archive', 'batchArchive'], ['restore', 'batchRestore'], ['pin', 'batchPin'], ['unpin', 'batchUnpin']].map(([action, key]) => {
+                [['archive', 'batchArchive'], ['pin', 'batchPin'], ['unpin', 'batchUnpin']].map(([action, key]) => {
                   const count = applicable[action].length
                   const disabled = busyAction !== '' || count === 0
                   return h('button', {
@@ -2323,38 +2896,46 @@ window.__ModuleLoader__.load({
                   }),
                   h('span', {}, t('selectAll')),
                 ),
-                listMemories.map(memory => {
-                  const isCurrent = !isNew && Boolean(detail && detail.id === memory.id)
-                  const active = pendingDetailId === memory.id || (isCurrent && pendingDetailId === '')
-                  const itemStyle = active
-                    ? { ...s.item, ...s.itemActive }
-                    : isCurrent ? { ...s.item, opacity: 0.6 } : s.item
-                  return h('div', { key: memory.id, style: itemStyle },
-                    h('input', {
-                      type: 'checkbox',
-                      checked: selected.has(memory.id),
-                      disabled: busyAction !== '',
-                      'aria-label': memory.title,
-                      onChange: () => toggleSelected(memory.id),
-                      style: { marginTop: 2 },
-                    }),
-                    h('button', {
-                      type: 'button',
-                      style: { ...s.itemMain, opacity: busyAction !== '' ? 0.6 : 1 },
-                      disabled: busyAction !== '',
-                      onClick: () => openMemory(memory.id),
-                    },
-                      h('div', { style: s.itemTitleRow },
-                        h('span', { style: s.itemTitle }, memory.title),
-                        memory.pinned === true && h('span', { style: s.badge }, t('pinnedBadge')),
-                        memory.state === 'archived' && h('span', { style: s.badge }, t('archivedBadge')),
-                        h('span', { style: s.badge }, typeLabel(memory.type)),
+                // Fixed-size list window: long workspaces scroll inside this
+                // box instead of stretching the settings page.
+                h('div', {
+                  style: s.memoryListWindow,
+                  role: 'list',
+                  'aria-label': tf('listHeading', { total: listLoaded ? listInfo.total : listMemories.length }),
+                },
+                  listMemories.map(memory => {
+                    const isCurrent = !isNew && Boolean(detail && detail.id === memory.id)
+                    const active = pendingDetailId === memory.id || (isCurrent && pendingDetailId === '')
+                    const itemStyle = active
+                      ? { ...s.item, ...s.itemActive }
+                      : isCurrent ? { ...s.item, opacity: 0.6 } : s.item
+                    return h('div', { key: memory.id, style: itemStyle, role: 'listitem' },
+                      h('input', {
+                        type: 'checkbox',
+                        checked: selected.has(memory.id),
+                        disabled: busyAction !== '',
+                        'aria-label': memory.title,
+                        onChange: () => toggleSelected(memory.id),
+                        style: { marginTop: 2 },
+                      }),
+                      h('button', {
+                        type: 'button',
+                        style: { ...s.itemMain, opacity: busyAction !== '' ? 0.6 : 1 },
+                        disabled: busyAction !== '',
+                        onClick: () => openMemory(memory.id),
+                      },
+                        h('div', { style: s.itemTitleRow },
+                          h('span', { style: s.itemTitle }, memory.title),
+                          memory.pinned === true && h('span', { style: s.badge }, t('pinnedBadge')),
+                          memory.state === 'archived' && h('span', { style: s.badge }, t('archivedBadge')),
+                          h('span', { style: s.badge }, typeLabel(memory.type)),
+                        ),
+                        h('div', { style: s.itemDesc }, memory.snippet || memory.description || ''),
+                        h('div', { style: s.metaLine }, formatTime(memory.updatedAt)),
                       ),
-                      h('div', { style: s.itemDesc }, memory.snippet || memory.description || ''),
-                      h('div', { style: s.metaLine }, formatTime(memory.updatedAt)),
-                    ),
-                  )
-                }),
+                    )
+                  }),
+                ),
               )
             }
 
@@ -2370,7 +2951,7 @@ window.__ModuleLoader__.load({
                     : h(WorkspacePicker, {
                       id: 'dshm-workspace',
                       className: 'dshm-workspace-picker',
-                      items: workspaces,
+                      items: workspaceChoices,
                       value: workspaceId,
                       disabled: wsLoading || busyAction !== '',
                       ariaLabel: t('workspacesLabel'),
@@ -2388,7 +2969,25 @@ window.__ModuleLoader__.load({
                   disabled: wsLoading,
                   onClick: () => { void refreshMemoryData() },
                 }, t('refresh')),
+                workspace && h('button', {
+                  type: 'button',
+                  style: { ...s.button, opacity: wsLoading || workspaceBusy !== '' ? 0.55 : 1 },
+                  disabled: wsLoading || workspaceBusy !== '',
+                  onClick: () => { void archiveSelectedWorkspace() },
+                }, workspaceBusy === 'archive' ? t('working') : t('workspaceActionArchive')),
+                workspace && h('button', {
+                  type: 'button',
+                  style: { ...s.button, ...s.danger, opacity: wsLoading || workspaceBusy !== '' ? 0.55 : 1 },
+                  disabled: wsLoading || workspaceBusy !== '',
+                  onClick: () => { void deleteSelectedWorkspace() },
+                }, workspaceBusy === 'delete' ? t('working') : t('workspaceActionDelete')),
               ),
+              (workspaceNotice || workspaceError) && h('div', {
+                role: workspaceError ? 'alert' : 'status',
+                style: workspaceError
+                  ? { ...s.error, marginTop: 10, padding: '8px 4px' }
+                  : { ...s.notice, marginTop: 10, padding: '8px 4px' },
+              }, workspaceError || workspaceNotice),
               workspace && h('div', { style: s.metaLine },
                 h('span', {}, tf('wsCounts', {
                   active: workspace.activeCount,
@@ -2406,19 +3005,6 @@ window.__ModuleLoader__.load({
                       ? tf('wsEmbeddingIncomplete', { reason: semanticMeta.reason || t('wsEmbeddingDisabled') })
                       : t('wsEmbeddingDisabled')),
               workspace && h('div', { style: s.row },
-                h('label', { style: s.field },
-                  h('span', { style: s.labelText }, t('stateLabel')),
-                  h('select', {
-                    value: stateFilter,
-                    disabled: busyAction !== '',
-                    onChange: event => setStateFilter(event.target.value),
-                    style: selectStyle,
-                  },
-                    h('option', { value: 'all', style: optionStyle }, t('stateAll')),
-                    h('option', { value: 'active', style: optionStyle }, t('stateActive')),
-                    h('option', { value: 'archived', style: optionStyle }, t('stateArchived')),
-                  ),
-                ),
                 h('label', { style: s.field },
                   h('span', { style: s.labelText }, t('typeLabel')),
                   h('select', {
@@ -2473,6 +3059,140 @@ window.__ModuleLoader__.load({
                 ),
                 renderEditor(),
               ),
+            )
+          }
+
+          function renderArchive() {
+            const labeledGroups = withWorkspaceLabels(archiveGroups, t('unnamedWorkspace'))
+            const busy = archiveBusy !== ''
+            const messageError = archiveActionError || archiveError
+            const message = messageError || archiveNotice
+            return h('div', { style: s.card },
+              h('h3', { style: s.heading }, t('archiveHeading')),
+              h('p', { style: s.hint }, t('archiveNote')),
+              message && h('div', {
+                role: messageError ? 'alert' : 'status',
+                style: messageError
+                  ? { ...s.error, marginTop: 10, padding: '8px 4px' }
+                  : { ...s.notice, marginTop: 10, padding: '8px 4px' },
+              }, message),
+              h('div', { style: s.actions },
+                h('button', {
+                  type: 'button',
+                  style: { ...s.button, opacity: archiveLoading ? 0.55 : 1 },
+                  disabled: archiveLoading,
+                  onClick: () => setArchiveTick(value => value + 1),
+                }, t('refresh')),
+              ),
+              archiveLoading && !archiveLoaded
+                ? h('div', { style: { ...s.note, marginTop: 12 } }, t('archiveLoading'))
+                : labeledGroups.length === 0
+                  ? (archiveLoaded ? h('div', { style: { ...s.note, marginTop: 12 } }, t('archiveEmpty')) : null)
+                  : h('div', { style: { marginTop: 4 } }, labeledGroups.map(group => {
+                const whole = group.wholeArchived === true
+                const groupName = workspaceDisplayName(group, t('unnamedWorkspace'))
+                const groupId = group.id
+                const memories = Array.isArray(group.memories) ? group.memories : []
+                const selectedIds = archiveSelectionFor(groupId).filter(id => memories.some(memory => memory.id === id))
+                const selectedCount = selectedIds.length
+                const allGroupSelected = memories.length > 0 && selectedCount === memories.length
+                const groupBatchDisabled = busy || selectedCount === 0
+                return h('div', { key: groupId, style: { ...s.item, display: 'block', marginTop: 14 } },
+                  h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
+                    h('div', { style: s.itemTitleRow },
+                      h('span', { style: s.itemTitle }, groupName),
+                      whole && h('span', { style: s.badge }, t('archiveWorkspaceArchivedBadge')),
+                      group.detached === true && h('span', { style: s.badge }, t('detachedBadge')),
+                      h('span', { style: s.badge }, tf('archiveCount', { count: memories.length })),
+                    ),
+                    whole && h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+                      h('button', {
+                        type: 'button',
+                        style: { ...s.button, opacity: busy ? 0.55 : 1 },
+                        disabled: busy,
+                        onClick: () => { void restoreArchivedWorkspace(group) },
+                      }, archiveBusy === 'restore-workspace:' + groupId ? t('working') : t('archiveRestoreWorkspace')),
+                      h('button', {
+                        type: 'button',
+                        style: { ...s.button, ...s.danger, opacity: busy ? 0.55 : 1 },
+                        disabled: busy,
+                        onClick: () => { void deleteArchivedWorkspace(group) },
+                      }, archiveBusy === 'delete-workspace:' + groupId ? t('working') : t('archiveDeleteWorkspace')),
+                    ),
+                  ),
+                  group.path && h('div', { style: s.metaLine }, String(group.path)),
+                  whole && h('div', { style: s.hint }, t('archiveRestoreWorkspaceNote')),
+                  whole && h('div', { style: s.hint }, t('archiveWholeBatchHint')),
+                  memories.length > 0 && h('div', {
+                    style: s.archiveBatchBar,
+                    role: 'group',
+                    'aria-label': t('batchGroupLabel'),
+                  },
+                    h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
+                      h('input', {
+                        type: 'checkbox',
+                        checked: allGroupSelected,
+                        disabled: busy,
+                        'aria-label': t('archiveSelectAll'),
+                        ref: element => { if (element) element.indeterminate = selectedCount > 0 && !allGroupSelected },
+                        onChange: () => toggleArchiveGroupSelected(groupId, memories.map(memory => memory.id)),
+                      }),
+                      h('span', {}, t('archiveSelectAll')),
+                    ),
+                    h('div', { style: { ...s.batchButtons, alignItems: 'center' } },
+                      h('span', { style: { ...s.hint, margin: '0 4px 0 0' } }, tf('batchHint', { count: selectedCount })),
+                      !whole && h('button', {
+                        type: 'button',
+                        style: { ...s.button, opacity: groupBatchDisabled ? 0.55 : 1 },
+                        disabled: groupBatchDisabled,
+                        onClick: () => { void runArchiveBatch(group, 'restore') },
+                      }, archiveBusy === 'batch-restore:' + groupId ? t('working') : tf('archiveBatchRestore', { count: selectedCount })),
+                      h('button', {
+                        type: 'button',
+                        style: { ...s.button, ...s.danger, opacity: groupBatchDisabled ? 0.55 : 1 },
+                        disabled: groupBatchDisabled,
+                        onClick: () => { void runArchiveBatch(group, 'delete') },
+                      }, archiveBusy === 'batch-delete:' + groupId ? t('working') : tf('archiveBatchDelete', { count: selectedCount })),
+                    ),
+                  ),
+                  memories.length === 0
+                    ? h('div', { style: { ...s.note, marginTop: 10 } }, t('archiveEmptyWorkspace'))
+                    : memories.map(memory => h('div', { key: memory.id, style: { ...s.item, marginTop: 8 } },
+                      h('input', {
+                        type: 'checkbox',
+                        checked: selectedIds.includes(memory.id),
+                        disabled: busy,
+                        'aria-label': memory.title,
+                        onChange: () => toggleArchiveSelected(groupId, memory.id),
+                        style: { marginTop: 2 },
+                      }),
+                      h('div', { style: s.itemMain },
+                        h('div', { style: s.itemTitleRow },
+                          h('span', { style: s.itemTitle }, memory.title),
+                          memory.pinned === true && h('span', { style: s.badge }, t('pinnedBadge')),
+                          h('span', { style: s.badge }, t('archivedBadge')),
+                          h('span', { style: s.badge }, typeLabel(memory.type)),
+                        ),
+                        h('div', { style: s.itemDesc }, memory.snippet || memory.description || ''),
+                        h('div', { style: s.metaLine }, formatTime(memory.updatedAt)),
+                      ),
+                      h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'flex-start' } },
+                        !whole && h('button', {
+                          type: 'button',
+                          style: { ...s.button, opacity: busy ? 0.55 : 1 },
+                          disabled: busy,
+                          onClick: () => { void restoreArchivedMemory(group, memory) },
+                        }, archiveBusy === 'restore-memory:' + memory.id ? t('working') : t('restoreMemory')),
+                        h('button', {
+                          type: 'button',
+                          style: { ...s.button, ...s.danger, opacity: busy ? 0.55 : 1 },
+                          disabled: busy,
+                          onClick: () => { void deleteArchivedMemory(group, memory) },
+                        }, archiveBusy === 'delete-memory:' + memory.id ? t('working') : t('archiveDeleteMemory')),
+                      ),
+                    )),
+                )
+              })),
             )
           }
 
@@ -2976,7 +3696,7 @@ window.__ModuleLoader__.load({
 
           function renderDashboard() {
             const data = dashboard
-            const allWorkspaces = workspaces
+            const allWorkspaces = withWorkspaceLabels(workspaces, t('unnamedWorkspace'))
             const retention = (data && data.retention) || apiMeta.retention || {}
             const cycleDays = Number(retention.memoryCycleDays) || DEFAULT_MEMORY_CYCLE_DAYS
             const verificationSeconds = Number(retention.verificationCycleSeconds) || 0
@@ -3340,6 +4060,202 @@ window.__ModuleLoader__.load({
             ])
           }
 
+          function renderSupplement() {
+            const selected = supplementWorkspaces.find(item => item.id === supplementWorkspaceId) || null
+            const providerEntry = supplementProviders.find(item => item.id === supplementProvider) || null
+            const models = Array.isArray(providerEntry?.models) ? providerEntry.models : []
+            const running = supplementJob?.status === 'running'
+            const usableCount = Number(selected?.usableSessionCount || 0)
+            const noUsableSessions = Boolean(selected) && usableCount === 0
+            const canStart = !supplementStarting && !running && Boolean(selected)
+              && !noUsableSessions && Boolean(supplementProvider) && Boolean(supplementModel)
+            const percent = supplementJob && Number(supplementJob.totalSessions) > 0
+              ? Math.min(100, Math.round((Math.min(Number(supplementJob.processedSessions) || 0, Number(supplementJob.totalSessions)) / Number(supplementJob.totalSessions)) * 100))
+              : 0
+
+            function supplementErrorText(caught) {
+              switch (caught?.code) {
+                case 'SUPPLEMENT_NO_SESSIONS':
+                  return t('supplementNoSessions')
+                case 'SUPPLEMENT_IN_PROGRESS':
+                  return t('supplementInProgress')
+                case 'SUPPLEMENT_MODEL_UNAVAILABLE':
+                  return t('supplementModelUnavailable')
+                case 'SUPPLEMENT_UNAVAILABLE':
+                  return t('supplementUnavailable')
+                default:
+                  return caught?.message || t('saveFailed')
+              }
+            }
+
+            async function startSupplement() {
+              if (!canStart) return
+              setSupplementStarting(true)
+              setSupplementError('')
+              setSupplementNotice('')
+              try {
+                const data = await requestJson('/supplement/start', {
+                  method: 'POST',
+                  body: {
+                    workspaceId: supplementWorkspaceId,
+                    provider: supplementProvider,
+                    model: supplementModel,
+                    mode: supplementMode,
+                  },
+                })
+                const job = data?.job ?? null
+                supplementPreviousStatusRef.current = job?.status === 'running' ? 'running' : ''
+                setSupplementJob(job)
+              } catch (caught) {
+                setSupplementError(supplementErrorText(caught))
+              } finally {
+                setSupplementStarting(false)
+              }
+            }
+
+            async function cancelSupplement() {
+              if (!supplementJob || supplementJob.status !== 'running') return
+              try {
+                const data = await requestJson('/supplement/cancel', {
+                  method: 'POST',
+                  body: { jobId: supplementJob.id, workspaceId: supplementJob.workspaceId },
+                })
+                if (data?.job) setSupplementJob(previous => (previous ? { ...previous, ...data.job } : data.job))
+              } catch (caught) {
+                setSupplementError(supplementErrorText(caught))
+              }
+            }
+
+            return h('div', { style: s.card },
+              h('h3', { style: s.heading }, t('supplementHeading')),
+              h('p', { style: s.hint }, t('supplementNote')),
+              h('div', { style: { ...s.row, alignItems: 'flex-end' } },
+                h('label', { style: s.field },
+                  h('span', { style: s.labelText }, t('supplementWorkspaceLabel')),
+                  h('select', {
+                    value: supplementWorkspaceId,
+                    disabled: running || supplementWorkspacesLoading,
+                    onChange: event => {
+                      setSupplementWorkspaceId(event.target.value)
+                      setSupplementJob(null)
+                      supplementPreviousStatusRef.current = ''
+                      setSupplementError('')
+                      setSupplementNotice('')
+                    },
+                    style: selectStyle,
+                  },
+                    h('option', { value: '', style: optionStyle },
+                      supplementWorkspacesLoading ? t('loadingSettings') : t('supplementWorkspaceSelect')),
+                    supplementWorkspaces.map(item => h('option', { key: item.id, value: item.id, style: optionStyle },
+                      item.title || item.path || item.id)),
+                  ),
+                ),
+                h('button', {
+                  type: 'button',
+                  style: s.button,
+                  disabled: supplementWorkspacesLoading || running,
+                  onClick: () => setSupplementRefreshTick(value => value + 1),
+                }, t('supplementRefresh')),
+              ),
+              supplementWorkspacesError && h('div', { style: s.error }, supplementWorkspacesError),
+              !supplementWorkspacesLoading && !supplementWorkspacesError && supplementWorkspaces.length === 0
+                && h('div', { style: { ...s.note, marginTop: 10 } }, t('supplementWorkspaceEmpty')),
+              selected && h('p', { style: s.hint }, tf('supplementWorkspaceSessions', { count: usableCount })),
+              selected && selected.path && selected.path !== selected.title
+                && h('p', { style: { ...s.hint, opacity: 0.55 } }, selected.path),
+              noUsableSessions && h('div', { style: { ...s.warn, marginTop: 8 } }, t('supplementNoSessions')),
+
+              h('h3', { style: { ...s.heading, marginTop: 20 } }, t('supplementModelLabel')),
+              supplementModelsLoading && h('div', { style: s.note }, t('supplementModelsLoading')),
+              supplementModelsError && h('div', { style: s.error }, supplementModelsError),
+              !supplementModelsLoading && !supplementModelsError && supplementProviders.length === 0
+                && h('div', { style: { ...s.warn, marginTop: 8 } }, t('supplementNoModels')),
+              supplementProviders.length > 0 && h('div', { style: { ...s.row, alignItems: 'flex-end' } },
+                h('label', { style: s.field },
+                  h('span', { style: s.labelText }, t('supplementProviderLabel')),
+                  h('select', {
+                    value: supplementProvider,
+                    disabled: running,
+                    onChange: event => setSupplementProvider(event.target.value),
+                    style: selectStyle,
+                  }, supplementProviders.map(provider => h('option', { key: provider.id, value: provider.id, style: optionStyle },
+                    provider.name || provider.id))),
+                ),
+                h('label', { style: s.field },
+                  h('span', { style: s.labelText }, t('supplementModelSelectLabel')),
+                  h('select', {
+                    value: supplementModel,
+                    disabled: running || models.length === 0,
+                    onChange: event => setSupplementModel(event.target.value),
+                    style: selectStyle,
+                  }, models.map(model => h('option', { key: model.id, value: model.id, style: optionStyle },
+                    model.name || model.id))),
+                ),
+              ),
+
+              h('h3', { style: { ...s.heading, marginTop: 20 } }, t('supplementModeLabel')),
+              h('label', { style: s.checkRow },
+                h('input', {
+                  type: 'radio',
+                  name: 'dshm-supplement-mode',
+                  checked: supplementMode !== 'agent',
+                  disabled: running,
+                  onChange: () => setSupplementMode('direct'),
+                }),
+                h('span', {}, t('supplementModeDirect')),
+              ),
+              h('div', { style: s.hint }, t('supplementModeDirectHint')),
+              h('label', { style: s.checkRow },
+                h('input', {
+                  type: 'radio',
+                  name: 'dshm-supplement-mode',
+                  checked: supplementMode === 'agent',
+                  disabled: running,
+                  onChange: () => setSupplementMode('agent'),
+                }),
+                h('span', {}, t('supplementModeAgent')),
+              ),
+              h('div', { style: s.hint }, t('supplementModeAgentHint')),
+
+              h('div', { style: s.actions },
+                h('button', {
+                  type: 'button',
+                  style: { ...s.button, ...(canStart ? s.dashboardButtonActive : {}) },
+                  disabled: !canStart,
+                  onClick: () => { void startSupplement() },
+                }, running ? t('supplementRunning') : supplementStarting ? t('supplementStartBusy') : t('supplementStart')),
+                running && h('button', {
+                  type: 'button',
+                  style: s.button,
+                  onClick: () => { void cancelSupplement() },
+                }, t('supplementCancel')),
+              ),
+              supplementError && h('div', { style: s.error }, supplementError),
+              supplementNotice && h('div', { style: s.notice }, supplementNotice),
+              supplementJob && (running || (Array.isArray(supplementJob.errors) && supplementJob.errors.length > 0)) && h('div', { style: { ...s.batchBar, marginTop: 12 } },
+                running && h('div', { style: { fontSize: 12.5, lineHeight: 1.5 } },
+                  supplementJob.mode === 'agent'
+                    ? t('supplementProgressAgent')
+                    : tf('supplementProgressSessions', {
+                      done: supplementJob.processedSessions,
+                      total: supplementJob.totalSessions,
+                      created: supplementJob.created,
+                      updated: supplementJob.updated,
+                    }),
+                ),
+                running && h('div', { style: { ...s.meter, marginTop: 8 } },
+                  h('div', { style: { ...s.meterFill, width: `${percent}%`, background: 'rgba(80,140,255,0.8)' } }),
+                ),
+                running && h('div', { style: { ...s.hint, marginTop: 8 } }, t('supplementRunningHint')),
+                Array.isArray(supplementJob.errors) && supplementJob.errors.length > 0 && h('div', { style: { marginTop: 8 } },
+                  h('div', { style: { fontSize: 12, fontWeight: 600 } }, t('supplementErrors')),
+                  h('ul', { style: { margin: '4px 0 0', paddingLeft: 18, fontSize: 11.5, lineHeight: 1.5, opacity: 0.8 } },
+                    supplementJob.errors.slice(0, 5).map((message, index) => h('li', { key: index }, message))),
+                ),
+              ),
+            )
+          }
+
           return h('div', { style: s.page },
             h('style', null, WORKSPACE_PICKER_CSS + DASHBOARD_CSS),
             h('div', { style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
@@ -3355,10 +4271,28 @@ window.__ModuleLoader__.load({
                     setView(previous => previous === 'dashboard' ? 'settings' : 'dashboard')
                   },
                 }, t(view === 'dashboard' ? 'dashboardBack' : 'dashboardOpen')),
+                h('button', {
+                  type: 'button',
+                  style: { ...s.button, ...(view === 'archive' ? s.dashboardButtonActive : {}) },
+                  onClick: () => {
+                    setView(previous => previous === 'archive' ? 'settings' : 'archive')
+                  },
+                }, t(view === 'archive' ? 'archiveBack' : 'archiveOpen')),
+                h('button', {
+                  type: 'button',
+                  style: { ...s.button, ...(view === 'supplement' ? s.dashboardButtonActive : {}) },
+                  onClick: () => {
+                    setView(previous => previous === 'supplement' ? 'settings' : 'supplement')
+                  },
+                }, t(view === 'supplement' ? 'supplementBack' : 'supplementOpen')),
               ),
             ),
-            view === 'dashboard'
+            view === 'supplement'
+              ? renderSupplement()
+              : view === 'dashboard'
               ? renderDashboard()
+              : view === 'archive'
+                ? renderArchive()
               : h(React.Fragment, null,
             h('div', { style: s.note }, t('localNote')),
             h('div', { style: s.note }, t('boundaryNote')),

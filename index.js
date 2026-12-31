@@ -18,11 +18,12 @@ import { PROMPT_CONTEXT_NAME, PROMPT_CONTEXT_ORDER, renderMemoryContext } from '
 import { MemoryStore, defaultDataDir } from './lib/store.js'
 import { summarizeSession } from './lib/summarizer.js'
 import { currentModelSelection } from './lib/session-semantic.js'
+import { createSupplementManager } from './lib/supplement.js'
 import { createMemoryTools } from './lib/tools.js'
 import { registerMemoryRoutes } from './lib/web.js'
 
 export const name = 'dsh-memory'
-export const inject = ['tools', 'systemPrompt', 'workspaceRegistry', 'llm', 'webServer']
+export const inject = ['tools', 'systemPrompt', 'workspaceRegistry', 'llm', 'webServer', 'sessionQuery', 'agents']
 
 export const SUMMARY_DEBOUNCE_MS = 1200
 
@@ -144,9 +145,21 @@ export function apply(ctx, config = {}) {
 
   // The settings page talks to the plugin through authenticated Host routes.
   // Passing live configuration keeps capacity and embedding settings current.
+  const supplement = createSupplementManager({
+    store,
+    workspaceRegistry,
+    llm: ctx.llm,
+    sessionQuery: ctx.sessionQuery,
+    agents: ctx.agents,
+  })
   ctx.effect(() => {
-    const dispose = registerMemoryRoutes(ctx.webServer, { store, workspaceRegistry, getConfig })
+    const dispose = registerMemoryRoutes(ctx.webServer, { store, workspaceRegistry, getConfig, supplement })
     return () => {
+      try {
+        supplement.dispose()
+      } catch {
+        // Running jobs are best-effort cancelled during plugin unload.
+      }
       try {
         dispose?.()
       } catch {
@@ -202,6 +215,7 @@ export function apply(ctx, config = {}) {
   async function run(session, agent = null) {
     running.add(session.id)
     try {
+      if (typeof store.isSupplementSession === 'function' && store.isSupplementSession(session.id)) return
       const auto = readConfig(config, 'autoSummarize')
       if (auto === false) return
       const resolved = resolveEligibleWorkspace(workspaceRegistry, store, session)
@@ -213,6 +227,9 @@ export function apply(ctx, config = {}) {
       }
 
       await serializeWorkspace(resolved.workspace.id, async () => {
+        // The workspace may have been archived while this task waited in the
+        // per-workspace queue; never write memories into an archived workspace.
+        if (typeof store.isWorkspaceArchived === 'function' && store.isWorkspaceArchived(resolved.workspace.id)) return
         const cursor = store.getSessionCursor(session.id)
         const current = getConfig()
         await summarizeSession({
@@ -260,6 +277,7 @@ export function apply(ctx, config = {}) {
       try {
         const session = payload?.agent?.session
         if (!session?.id) return
+        if (typeof store.isSupplementSession === 'function' && store.isSupplementSession(session.id)) return
         const resolved = resolveEligibleWorkspace(workspaceRegistry, store, session)
         if (!resolved.ok) return
         schedule(session, payload.agent)

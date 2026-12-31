@@ -7,6 +7,7 @@ const {
   WorkspacePicker,
   filterWorkspaceList,
   pickerReduce,
+  withWorkspaceLabels,
   workspaceDisplayName,
 } = client.__test
 
@@ -28,12 +29,33 @@ const contextFor = (value, items = WORKSPACES) => {
 }
 
 describe('workspace picker pure logic', () => {
-  test('workspace display name prefers title, then path, then id', () => {
+  test('workspace display name prefers title, then path, then a readable unnamed fallback', () => {
     assert.equal(workspaceDisplayName({ id: 'a', title: 'Title', path: 'P' }), 'Title')
     assert.equal(workspaceDisplayName({ id: 'a', title: '', path: 'P' }), 'P')
-    assert.equal(workspaceDisplayName({ id: 'a' }), 'a')
+    assert.equal(workspaceDisplayName({ id: 'a' }), '未命名工作区')
     assert.equal(workspaceDisplayName(null), '')
-    assert.equal(workspaceDisplayName({ id: 'a', title: 0 }), 'a')
+    assert.equal(workspaceDisplayName({ id: 'a', title: 0 }), '未命名工作区')
+    assert.equal(workspaceDisplayName({ id: 'a' }, 'Unnamed workspace'), 'Unnamed workspace')
+    assert.equal(workspaceDisplayName({ id: 'a', label: 'Named by label' }), 'Named by label')
+  })
+
+  test('unnamed workspaces never show their id and are numbered when there are several', () => {
+    const uuidA = '4f91f8c4-3faf-4914-956a-b31b27884587'
+    const uuidB = 'b28d7bcb-032e-4ef0-a0d3-7a06330024b3'
+    const labeled = withWorkspaceLabels([
+      { id: uuidA },
+      { id: 'named', title: 'Named', path: 'D:/named' },
+      { id: uuidB, path: '' },
+    ], 'Unnamed workspace')
+    assert.deepEqual(labeled.map(item => item.label), ['Unnamed workspace #1', 'Named', 'Unnamed workspace #2'])
+    assert.ok(labeled.every(item => !item.label.includes('4f91f8c4') && !item.label.includes('b28d7bcb')))
+    assert.equal(workspaceDisplayName(labeled[0]), 'Unnamed workspace #1')
+
+    const single = withWorkspaceLabels([{ id: uuidA }], '未命名工作区')
+    assert.equal(single[0].label, '未命名工作区')
+    const pathOnly = withWorkspaceLabels([{ id: uuidA, path: 'D:/work/a' }, { id: uuidB, path: 'D:/work/b' }], '未命名工作区')
+    assert.deepEqual(pathOnly.map(item => item.label), ['D:/work/a', 'D:/work/b'])
+    assert.deepEqual(withWorkspaceLabels(null, 'x'), [])
   })
 
   test('filter matches title, path and id without case sensitivity, and returns everything for a blank query', () => {

@@ -2,6 +2,43 @@
 
 本文件记录 `@rgdsgz/dsh-memory` 的用户可见变更。版本号遵循语义化版本。
 
+## 0.7.3 — 2026-12-31
+
+### 新增与变更
+
+- **整区归档与删除工作区**：
+  - 在 **设置 → 记忆** 的工作区选择器旁新增「归档工作区」「删除工作区」按钮；DSH 注册表中存在但尚无记忆的空工作区同样可以归档或删除。
+  - **归档工作区**（无需确认）：该工作区从工作区选择器与仪表盘中隐藏；系统提示不再注入它的索引，`memory_*` 工具返回工作区已归档（paused … archived）的提示且不读写、不结算、不计复习，自动摘要暂停（包括已排队或正在生成的摘要，不写入任何记忆、不推进会话游标）。数据原样保留在本地，可在「记忆归档区」查看并整区恢复；恢复后，之前被单独归档的记忆保持归档状态。归档工作区中的单条记忆不能单独恢复，但可在归档区单条或批量永久删除（批量删除需确认）。
+  - **删除工作区**（需确认，确认框显示工作区名称与将被删除的记忆条数）：永久删除本插件中该工作区的全部记忆数据（活跃记忆、归档记忆、索引、遗忘进度与 `workspace.json`），并在 `state.json` 写入墓碑。**不会**删除或修改 DSH 的工作区、会话历史或任何工作区文件。只要墓碑还在，即使 DSH 注册表仍登记着这个工作区，它也不会出现在设置页、仪表盘或归档区；之后该工作区又写入了新记忆（助手 `memory_save`、设置页新建或导入）时墓碑清除，工作区以这份新记忆重新出现。
+  - 归档或删除后，该工作区的记忆对助手完全不可见；已有会话不会收到它的提示上下文，也不能通过工具读写。归档可以随时整区恢复，删除不可撤销（建议先导出备份）。
+- **记忆归档区**：设置页右上角在「记忆仪表盘」旁新增「记忆归档区」按钮，点击切换到归档区视图（再点「返回设置」切回）。归档区按工作区列出所有归档内容：
+  - 整区归档的工作区显示其全部记忆（活跃 + 归档），提供「恢复工作区」与「永久删除工作区」；其中的单条记忆可逐条或批量永久删除（批量删除带确认），不可单条恢复。没有记忆的整区归档工作区也会列出，以便恢复或删除。
+  - 未整区归档、但其中有单独归档记忆的工作区只列出这些归档记忆，可逐条或批量「恢复」或「永久删除」（批量彻底删除带确认）。归档区也会先对未整区归档的工作区做到期结算。
+  - 工作区名称按「标题 → 路径 → 未命名工作区」显示，同名或都未命名时自动编号（如 `未命名工作区 #1`、`#2`），确认框与提示里使用同一个编号名称。
+- **记忆归档区批量操作**：每个工作区分组的工具条提供「全选本组」「批量恢复（n）」「批量彻底删除（n）」与已选计数；整区归档的工作区只提供批量彻底删除（并提示整区恢复需用「恢复工作区」）。批量恢复仅对未整区归档的工作区可用；批量彻底删除需二次确认，确认框显示工作区名称与选中条数。批量请求仍走 `/memories/batch` 并逐条报告成功 / 失败。
+- **浏览工作区记忆的列表窗口**：活跃记忆列表改为固定高度（480px）的内部滚动窗口，会话多、记忆很长时只在窗口内滚动，页面其余部分保持不动。
+- **主记忆浏览器只显示活跃记忆**：移除「全部 / 活跃 / 已归档」状态筛选，列表固定只加载活跃记忆；归档记忆统一在「记忆归档区」查看、恢复或删除。批量操作随之不再包含「恢复」。
+- **工作区名称不再显示 UUID**：
+  - 任何列出工作区的界面都按「标题 → 路径 → 未命名工作区」取名，不再把工作区 id（UUID）当作名称展示；多个同名或未命名的工作区自动追加编号（`#1`、`#2`…），搜索也会匹配编号。
+  - 旧版本解析历史会话时留下、仅存在于记忆存储中且**没有标题、没有路径、没有任何记忆**的空壳工作区目录不再出现在工作区列表、仪表盘与归档区中（磁盘文件保持不动）；DSH 注册表中真实存在但尚无记忆的空工作区仍会显示并可以管理。
+- **记忆补充**：
+  - 设置页右上角新增「记忆补充」视图，用于补回**插件安装（首次加载）之前创建、且工作区没有任何活跃或归档记忆**的旧会话。只列出零记忆且未归档 / 未删除的工作区；可用旧会话为安装边界之前创建的普通会话，跳过已归档会话、子代理 / 侧边会话、补充自身创建的会话以及缺少有效创建时间的会话，至少 1 个可用会话才能开始。
+  - 选择 DSH provider / 模型（只保留有文本模型的 provider；无需另填 API Key）与模式：**直接总结旧会话文本（默认）**逐会话读取直接用户消息与助手文本，按约 18000 字符分块调用所选 DSH 模型，沿用自动摘要的校验与写回规则（最多 8 条、标题去重、拒绝归档 / 未知 id），同一批创建或更新的记忆统一锚定到任务开始时间（position 0、权重 1）；**由 agent 进入工作区自行补充**不读取旧会话文本，由 agent 在工作区里检查并调用 `memory_save`，其会话标记为 supplement 会话并跳过自动摘要，新建记忆随后重新锚定到同一时间。
+  - 同一工作区同时只允许一个补充任务；页面显示进度、当前会话与错误列表，并在进度条下方提示「正在总结中，速度由工作区体量决定，可以退出此页面，稍后来查看」（任务在后台继续，稍后回到页面可查看结果），支持取消（中止进行中的模型 / agent 调用）。单会话失败不中断其他会话，以 partial 结束；失败会话游标不推进，成功会话写完后推进游标。新增 REST 接口 `GET /supplement/workspaces`、`GET /supplement/models`、`GET /supplement/status`、`POST /supplement/start`、`POST /supplement/cancel`，补充会话在自动摘要中跳过。
+- **测试**：自动化测试共 **107 项**全部通过（新增 `test/workspace-lifecycle.test.js` 与 `test/supplement.test.js`，覆盖存储标志与墓碑、助手门控与摘要竞态、归档区批量操作、Web API 与客户端静态断言，以及记忆补充的资格 / 会话过滤 / 分块摘要 / 锚点 / 取消 / agent 模式 / 路由与字典键）。
+
+### English summary (0.7.3)
+
+Version 0.7.3 adds workspace-level archive and permanent delete, a dedicated memory archive area, and fixes workspace names showing raw UUIDs. In Settings → Memory, next to the workspace picker, "Archive workspace" hides the workspace from pickers and the dashboard (it appears in the archive area instead) and silences it for assistants: no prompt injection, all `memory_*` tools refuse with a "workspace archived" message, and automatic summaries pause without writing or advancing cursors; data stays on disk and the whole workspace can be restored from the archive area (individually archived memories stay archived). "Delete workspace" asks for confirmation naming the workspace and memory count, permanently removes only this plugin's data for the workspace (active and archived memories, indexes, forgetting state and `workspace.json`) and leaves a tombstone in `state.json`; DSH workspaces, sessions and files are untouched. A tombstoned workspace stays hidden even if DSH still lists it, until new memory is written to it. The new "Memory archive area" view lists archived content grouped by workspace: whole-archived workspaces show all their memories with "Restore workspace" / "Delete workspace" and per-memory permanent delete (confirmation), while active workspaces show only their individually archived memories with per-memory restore or permanent delete. Each archive group offers a selection toolbar (select all in group, batch restore and batch permanent delete with confirmation; batch restore is only offered for non-whole-archived workspaces). The main memory browser now lists active memories only, drops the state filter, and shows the list inside a fixed-height (480px) scrolling window. Workspace names use title → path → "Unnamed workspace", numbered (`#1`, `#2`…) when duplicated or unnamed; legacy empty shell directories with no name, path or memories are hidden (files kept). Version 0.7.3 also adds "Memory supplement": workspaces with no active or archived memories and at least one usable session created before plugin installation can be supplemented. The default direct mode summarizes the old session text with a chosen DSH model in ~18,000-character chunks and saves memories with one shared anchor (position 0, full weight 1); the optional agent mode lets an agent enter the workspace and call `memory_save` without reading old session transcripts (its session is excluded from automatic summaries). While a supplement job runs, a hint below the progress bar says summarizing may take time depending on workspace size and that you can leave the page and come back later; the job keeps running in the background. All 107 automated tests pass.
+
+## 0.7.2 — 2026-12-31
+
+- 仅放宽兼容性声明：`engines.dsh` 改为 `>=0.0.0-0 <=0.4.0-rc.2`，未包含功能变更（本条目为补记）。
+
+### English summary (0.7.2)
+
+Compatibility-only release: `engines.dsh` was broadened to `>=0.0.0-0 <=0.4.0-rc.2`. No functional changes.
+
 ## 0.7.1 — 2026-12-31
 
 ### 新增与变更
