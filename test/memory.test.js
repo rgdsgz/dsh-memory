@@ -820,12 +820,13 @@ test('native select controls and option popups use opaque DSH theme colors', () 
   const clientSource = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
   assert.match(clientSource, /const selectStyle = \{[\s\S]*?color: 'var\(--dsw-alias-label-primary, CanvasText\)'[\s\S]*?background: 'var\(--dsw-alias-bg-layer-3, Canvas\)'/)
   assert.match(clientSource, /const optionStyle = \{[\s\S]*?color: 'var\(--dsw-alias-label-primary, CanvasText\)'[\s\S]*?background: 'var\(--dsw-alias-bg-layer-3, Canvas\)'/)
-  // The workspace pickers are searchable comboboxes instead of native selects.
-  // The dashboard keeps its compact workspace shortcut and sort select.
-  assert.equal((clientSource.match(/h\('select'/g) || []).length, 9)
-  assert.equal((clientSource.match(/style: selectStyle/g) || []).length, 9)
-  assert.equal((clientSource.match(/h\('option'/g) || []).length, 20)
-  assert.equal((clientSource.match(/style: optionStyle/g) || []).length, 20)
+  // The workspace pickers (settings and dashboard hero) are searchable
+  // comboboxes instead of native selects; the remaining selects are filters
+  // and sorters.
+  assert.equal((clientSource.match(/h\('select'/g) || []).length, 8)
+  assert.equal((clientSource.match(/style: selectStyle/g) || []).length, 8)
+  assert.equal((clientSource.match(/h\('option'/g) || []).length, 18)
+  assert.equal((clientSource.match(/style: optionStyle/g) || []).length, 18)
 })
 
 test('memory dashboard requires a workspace selection and draws the star-map topology with a per-memory curve', () => {

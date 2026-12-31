@@ -333,16 +333,25 @@ backward compatibility. Each request settles expiry before reading the payload:
   for legacy/imported entries without one). The dashboard uses it to group
   memories into session arms.
 - The client (`client.js`) renders this as a star-map **Memory dashboard** in
-  the "starry glass" style. A workspace is chosen first (workspace cards plus
-  a compact select; nothing is loaded or charted until one is chosen). Four
-  summary cards show active count, average decaying weight, pinned count and
-  archived count. The main panel is a workspace-centered topology: the core
-  shows the workspace name and memory count; each arm is one writing
-  session (`originSessionId`), and the radius of a node is ranked by
-  `updatedAt` so newer memories sit closer to the center. Up to 7 sessions get
-  their own arm and the rest are grouped into a grey "other sessions" arm.
-  Node color follows the session arm (`DASH_SESSION_COLORS`); pinned memories
-  are drawn gold with a ring. Hovering a node or a list card
+  the "starry glass" style. A workspace is chosen first: before one is chosen
+  the page shows workspace cards with a search box above them (filtering by
+  name, path or id, with a "No matching workspaces." empty state), and the
+  compact hero selector is a searchable combobox (the same `WorkspacePicker`
+  as the settings browser, with keyboard and ARIA support). Nothing is
+  loaded or charted until one is chosen. Four summary cards show active
+  count, average decaying weight, pinned count and archived count. The main
+  panel is a workspace-centered topology: the core shows the workspace name
+  and memory count; each arm is one writing session (`originSessionId`),
+  drawn as a single polyline from the core through that session's memories
+  instead of per-memory radial lines. Adjacent memories on an arm alternate
+  24px to either side of the arm axis, forming a zigzag; selecting a memory
+  highlights and glows the segments that pass through it (its previous and
+  next segment) in its color. The radius of a node is ranked by `updatedAt`
+  so newer memories sit closer to the center, and dense arms shrink the
+  marker radius down to 1.8px so markers do not overlap. Up to 7 sessions
+  get their own arm and the rest are grouped into a grey "other sessions"
+  arm. Node color follows the session arm (`DASH_SESSION_COLORS`); pinned
+  memories are drawn gold with a ring. Hovering a node or a list card
   shows a tooltip (title, description, weight, remaining time, updated time,
   up to 5 summary rows). Clicking a node or list card selects that memory;
   only then does the right-hand detail panel render that memory's own
@@ -516,6 +525,20 @@ single-curve, weight-format and glass-style regression assertions. Verified in
 the real DSH Desktop `0.4.0-rc.2` UI: workspace selection, topology, hover
 tooltip, node and list selection, single curve, title search, refresh and the
 power-law settings copy.
+
+Version 0.7.1 adds workspace search to the dashboard: the hero workspace
+selector becomes the searchable `WorkspacePicker` (name, path or id;
+keyboard and ARIA support) and the workspace-card grid gains a search box
+with a no-match empty state. Each session arm in the topology is rendered as
+one zigzag polyline (nodes alternate 24px to either side of the axis), the
+segments through the selected memory are highlighted, and dense arms shrink
+node radii to a 1.8px floor. The four README preview screenshots were
+re-captured in the real DSH Desktop `0.4.0-rc.2` UI using an explicitly
+fictional demo workspace ("团队日程（示例数据）") and fictional schedule,
+meeting and travel memories, replacing screenshots that had shown real local
+memory data. The suite now has **86** passing tests, including zigzag
+polyline layout, dense-arm marker shrinking, selected-arm highlighting and
+dashboard workspace search assertions.
 
 Validated against DSH Desktop `0.4.0-rc.1` on 2026-12-27 in an isolated
 `desktop` profile (separate DSH_HOME, real DSH Web shell): the Settings → 记忆

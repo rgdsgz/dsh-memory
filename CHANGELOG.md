@@ -2,6 +2,25 @@
 
 本文件记录 `@rgdsgz/dsh-memory` 的用户可见变更。版本号遵循语义化版本。
 
+## 0.7.1 — 2026-12-31
+
+### 新增与变更
+
+- **仪表盘工作区搜索**：
+  - 选中工作区后，顶部工具栏的「工作区」下拉框改为可搜索组合框（与设置页记忆浏览器使用同一个可搜索选择器）：按工作区名称、路径或 id 过滤（不区分大小写），支持 ↑/↓ 移动、Home/End 跳到首尾、Enter 选择与 Esc 关闭，含 ARIA combobox / listbox 语义。
+  - 未选择工作区时，工作区卡片网格上方新增搜索框「按名称或路径搜索工作区…」，同样按名称、路径或 id 过滤卡片；没有匹配时显示「没有匹配的工作区。」空状态。
+- **会话拓扑折线化**：
+  - 每个会话臂改为一条折线：从工作区核心出发，依次连接该会话的记忆节点（中心 → 最新 → … → 最旧）。同一臂上相邻记忆交替偏置在臂轴两侧（横向偏移 24px），形成锯齿状折线，而不是所有节点都落在一条直线上。
+  - 选中记忆时，用该记忆的颜色加粗并发光高亮穿过它的相邻折线段（前后两段）；未选中时每条臂以所属会话的渐变色折线呈现。
+  - 单个会话记忆很多时，节点半径按可用间距自动缩小（下限 1.8px，固定记忆仍略大于普通节点）以避免密集重叠；节点的径向距离仍按最近更新时间排名，越新的记忆离中心越近。
+- **文档与预览图**：README 的界面预览全部改用虚构的示例工作区「团队日程（示例数据）」与虚构记忆（日程、会议、差旅报销等），在真实 DSH Desktop `0.4.0-rc.2` 中重新截取四张截图，替换了此前包含本机真实记忆数据的旧图，并在预览一节明确标注为虚构示例数据。
+- **测试**：自动化测试共 **86 项**全部通过；新增单个会话折线、节点收缩、选中折线高亮以及仪表盘顶部组合框与卡片网格搜索的回归断言。
+- **实机验证**：在 DSH Desktop `0.4.0-rc.2`（`desktop` profile，本地 link 加载）复核了工作区卡片搜索、顶部工作区组合框、折线拓扑与选中段高亮、单条遗忘曲线、列表标题搜索 / 筛选 / 排序，以及预览所用的虚构工作区正常渲染。
+
+### English summary (0.7.1)
+
+Version 0.7.1 adds workspace search to the memory dashboard and turns the topology into zigzag polylines. After a workspace is selected, the hero `select` is replaced by the same searchable, keyboard- and ARIA-accessible workspace picker used by the settings browser (filtering by name, path or id). Before a workspace is chosen, a search box above the workspace cards filters them the same way and shows a "No matching workspaces." empty state. Each session arm is drawn as one polyline from the core through its memories; adjacent memories alternate to either side of the arm axis (24px) so the arm zigzags, and the segments through the selected memory are highlighted and glow in its color. Dense arms shrink node radii down to 1.8px so markers do not overlap. The four README preview screenshots were re-captured from the real DSH Desktop UI using an explicitly fictional demo workspace ("团队日程（示例数据）") and fictional schedule, meeting and travel memories, replacing the earlier images that showed real local memories. All 86 automated tests pass.
+
 ## 0.7.0 — 2026-12-31
 
 ### 新增与变更

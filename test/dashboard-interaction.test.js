@@ -223,6 +223,66 @@ describe('workspace-centered memory topology', () => {
     }
   })
 
+  test('memories on one arm alternate sides of the arm axis as a zigzag polyline', () => {
+    const many = []
+    for (let index = 0; index < 9; index += 1) {
+      many.push({ id: 'z' + index, title: 'z' + index, originSessionId: 'zigzag', updatedAt: new Date(Date.UTC(2026, 0, index + 1)).toISOString() })
+    }
+    const topo = buildDashboardTopology(many)
+    assert.equal(topo.arms.length, 1)
+    const arm = topo.arms[0]
+    assert.deepEqual(arm.nodes.map(node => node.id), arm.members.map(entry => String(entry.memory.id)))
+    const rad = arm.angle * Math.PI / 180
+    const axisX = Math.cos(rad)
+    const axisY = Math.sin(rad)
+    const signedOffsets = topo.nodes.map(node => {
+      // Perpendicular offset = signed distance from the arm axis.
+      const dx = node.x - DASH_TOPO.cx
+      const dy = node.y - DASH_TOPO.cy
+      return (dx * -axisY) + (dy * axisX)
+    })
+    assert.ok(signedOffsets[0] < -10, 'first memory sits left of the axis')
+    for (let index = 1; index < signedOffsets.length; index += 1) {
+      assert.ok(signedOffsets[index] * signedOffsets[index - 1] < 0, `memory ${index} alternates sides`)
+      assert.ok(Math.sign(signedOffsets[index]) === -Math.sign(signedOffsets[index - 1]))
+    }
+    for (const node of topo.nodes) {
+      assert.equal(Math.abs(node.lateral), DASH_TOPO.zigzag)
+      assert.ok(Math.abs(node.lateral) >= DASH_TOPO.zigzag, 'lateral offset is preserved')
+      // Still on the ring r: distance from the center is exactly r.
+      approximate(Math.hypot(node.x - DASH_TOPO.cx, node.y - DASH_TOPO.cy), node.r, 1e-9)
+    }
+    // Consecutive zigzag points are connected, not straight from the center.
+    const segA = Math.hypot(arm.nodes[1].x - arm.nodes[0].x, arm.nodes[1].y - arm.nodes[0].y)
+    const radialA = Math.abs(arm.nodes[1].r - arm.nodes[0].r)
+    assert.ok(segA > radialA, 'zigzag segment is longer than the radial gap')
+    // A lone memory on an arm has no lateral offset.
+    const single = buildDashboardTopology([{ id: 'one', originSessionId: 'only', updatedAt: '2026-01-01T00:00:00.000Z' }])
+    assert.equal(single.nodes[0].lateral, 0)
+    assert.equal(single.nodes[0].rankWiggle, 0)
+  })
+
+  test('dense arms shrink their markers and keep every memory inside the canvas', () => {
+    const memories = []
+    for (let index = 0; index < 120; index += 1) {
+      memories.push({ id: 'd' + index, originSessionId: 'busy', updatedAt: new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString() })
+    }
+    const topo = buildDashboardTopology(memories)
+    assert.equal(topo.arms.length, 1)
+    for (const node of topo.nodes) {
+      assert.ok(node.dotR < 6.5, 'markers shrink when memories are packed on one arm')
+      assert.ok(node.dotR >= DASH_TOPO.minDotR, 'markers never shrink below the readable minimum')
+      assert.ok(node.x >= 0 && node.x <= DASH_TOPO.width)
+      assert.ok(node.y >= 0 && node.y <= DASH_TOPO.height)
+    }
+    // A small arm keeps the full-size marker.
+    const small = buildDashboardTopology([
+      { id: 's1', originSessionId: 'a', updatedAt: '2026-01-02T00:00:00.000Z' },
+      { id: 's2', originSessionId: 'a', updatedAt: '2026-01-01T00:00:00.000Z' },
+    ])
+    assert.ok(small.nodes.every(node => node.dotR === 6.5))
+  })
+
   test('empty, invalid and missing memory lists yield an empty topology without throwing', () => {
     for (const input of [[], null, undefined, 'not-a-list']) {
       const topo = buildDashboardTopology(input)
@@ -356,6 +416,7 @@ describe('dashboard UI wiring', () => {
       'dashboardSortUpdated', 'dashboardSortTitle', 'dashboardFilterAll', 'dashboardFilterPinned',
       'dashboardTipWeight', 'dashboardTipRemaining', 'dashboardTipUpdated', 'dashboardTipPosition',
       'dashboardNeverForget', 'dashboardPinnedShort', 'dashboardCurveAria',
+      'dashboardWorkspaceSearch',
     ]
     for (const key of keys) {
       assert.equal(typeof dictionaries.en[key], 'string', `en.${key}`)
@@ -420,5 +481,36 @@ describe('dashboard UI wiring', () => {
     assert.match(source, /className: 'dshm-dash'/)
     assert.doesNotMatch(source, /toggleDashboardSelection\(/)
     assert.doesNotMatch(source, /buildDashboardClusters/)
+  })
+
+  test('each session arm is drawn as one polyline, never as per-memory straight lines', () => {
+    const topoFn = source.slice(source.indexOf('function renderTopologySvg('), source.indexOf('function renderTooltip('))
+    assert.doesNotMatch(topoFn, /h\('line'/, 'no per-memory radial lines are drawn any more')
+    assert.match(topoFn, /topo\.arms\.forEach\(arm => \{/)
+    assert.match(topoFn, /h\('polyline', \{/)
+    assert.match(topoFn, /className: 'topo-edge topo-arm-edge'/)
+    assert.match(topoFn, /points,/)
+    assert.match(topoFn, /\.concat\(armNodes\.map\(pt\)\)\.join\(' '\)/)
+    assert.match(topoFn, /className: 'topo-edge topo-arm-edge is-selected'/)
+    // One gradient per arm keyed by the arm, not one per memory.
+    assert.match(topoFn, /id: 'dshmTopoArm-' \+ safeId\(arm\.key\)/)
+    assert.doesNotMatch(topoFn, /dshmTopoEdge-/)
+  })
+
+  test('the dashboard offers workspace search in the hero picker and on the card grid', () => {
+    assert.match(source, /const \[dashWorkspaceQuery, setDashWorkspaceQuery\] = useState\(''\)/)
+    assert.match(source, /h\(WorkspacePicker, \{\s*id: 'dash-ws-select',\s*className: 'dshm-dash-ws-picker',\s*items: allWorkspaces,\s*value: dashboardWorkspaceId,/)
+    assert.match(source, /const filteredWorkspaces = filterWorkspaceList\(allWorkspaces, dashWorkspaceQuery\)/)
+    assert.match(source, /id: 'dash-ws-search',/)
+    assert.match(source, /placeholder: t\('dashboardWorkspaceSearch'\)/)
+    assert.match(source, /filteredWorkspaces\.length === 0/)
+    assert.match(source, /filteredWorkspaces\.map\(item => h\('button'/)
+    assert.doesNotMatch(source, /id: 'dash-ws-select',\s*className: 'dshm-dash-select'/)
+    assert.equal(dictionaries.en.dashboardWorkspaceSearch, 'Search workspaces by name or path…')
+    assert.equal(dictionaries.zh.dashboardWorkspaceSearch, '按名称或路径搜索工作区…')
+    // The dashboard dropdown must not be clipped by the hero or hidden behind cards.
+    assert.match(DASHBOARD_CSS, /\.dshm-dash \.dshm-dash-hero \{[^}]*overflow: visible;[^}]*z-index: 5;/)
+    assert.match(DASHBOARD_CSS, /\.dshm-dash \.dshm-dash-ws-picker \.dshm-wsp-toggle \{[^}]*position: absolute/)
+    assert.match(DASHBOARD_CSS, /\.dshm-dash \.dshm-dash-ws-search-row \{/)
   })
 })

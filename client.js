@@ -109,7 +109,10 @@ window.__ModuleLoader__.load({
     const DASHBOARD_TYPE_COLORS = { project: '#818cf8', reference: '#34d399', feedback: '#fbbf24', other: '#94a3b8' }
     // Width 840 keeps the right-hand arm captions and outermost node labels
     // inside the viewBox (rmax 310 + label extent) while staying centered.
-    const DASH_TOPO = { width: 840, height: 700, cx: 420, cy: 350, r0: 84, rMax: 310, stepMax: 15.5, stepMin: 3, wiggle: 4.5, coreRadius: 55 }
+    // zigzag is the perpendicular offset (px) that alternating memories on an
+    // arm sit left/right of the arm axis, so an arm is drawn as a polyline
+    // (折线) instead of every memory sitting on one straight radial line.
+    const DASH_TOPO = { width: 840, height: 700, cx: 420, cy: 350, r0: 84, rMax: 310, stepMax: 15.5, stepMin: 3, zigzag: 24, minDotR: 1.8, coreRadius: 55 }
     const DASH_PLOT = { width: 460, height: 264, left: 48, right: 446, top: 24, bottom: 212 }
     const DASH_KNOWN_TYPES = ['project', 'reference', 'feedback']
     const DASH_CURVE_RESIDUAL = 0.05
@@ -210,32 +213,47 @@ window.__ModuleLoader__.load({
         arm.cos = cos
         arm.sin = sin
         arm.endR = DASH_TOPO.r0
+        arm.nodes = []
+        const memberCount = arm.members.length
+        const span = DASH_TOPO.rMax - DASH_TOPO.r0
+        // Dense arms shrink their markers so thousands of memories can still
+        // be displayed without every dot overlapping its neighbours.
+        const laneSpacing = memberCount > 1 ? (2 * span) / (memberCount - 1) : Infinity
         arm.members.forEach((entry, memberIndex) => {
           const rank = rankById.get(String(entry.memory.id)) || 0
           // Spread one arm's own memories over the radius so the newest of
           // that session sits nearest the center and large sessions stay
           // readable instead of stacking on the global rank spacing.
-          const span = DASH_TOPO.rMax - DASH_TOPO.r0
-          const r = arm.members.length <= 1
+          const r = memberCount <= 1
             ? DASH_TOPO.r0
-            : DASH_TOPO.r0 + span * (memberIndex / (arm.members.length - 1))
-          const wiggle = (memberIndex % 2 === 0 ? -1 : 1) * DASH_TOPO.wiggle
+            : DASH_TOPO.r0 + span * (memberIndex / (memberCount - 1))
+          // Alternate sides of the arm axis: that lateral offset turns the
+          // connection into a zigzag polyline. The node keeps its radial
+          // distance r from the center (polar angle is shifted instead), so
+          // every node still lives on the ring r and inside the canvas.
+          const lateral = memberCount <= 1 ? 0 : (memberIndex % 2 === 0 ? -1 : 1) * DASH_TOPO.zigzag
+          const wiggle = lateral === 0 ? 0 : Math.atan2(lateral, r) * 180 / Math.PI
           const dotAngle = (angle + wiggle) * Math.PI / 180
           const x = DASH_TOPO.cx + r * Math.cos(dotAngle)
           const y = DASH_TOPO.cy + r * Math.sin(dotAngle)
           if (r > arm.endR) arm.endR = r
-          nodes.push({
+          const baseDotR = entry.memory.pinned === true ? 7.5 : 6.5
+          const dotR = Math.min(baseDotR, Math.max(DASH_TOPO.minDotR, laneSpacing * 0.4))
+          const node = {
             id: String(entry.memory.id),
             memory: entry.memory,
             arm,
             r,
             rank,
+            lateral,
             rankWiggle: wiggle,
             x,
             y,
-            dotR: entry.memory.pinned === true ? 7.5 : 6.5,
+            dotR,
             color: entry.memory.pinned === true ? '#fbbf24' : arm.color,
-          })
+          }
+          arm.nodes.push(node)
+          nodes.push(node)
         })
       })
       return {
@@ -577,7 +595,7 @@ window.__ModuleLoader__.load({
       .dshm-dash .dshm-btn:active { transform: scale(.97); box-shadow: inset 2px 2px 6px rgba(0, 0, 0, .45), inset -2px -2px 6px rgba(255, 255, 255, .08); }
       .dshm-dash .dshm-btn.is-active { border-color: rgba(103, 232, 249, .6); background: rgba(34, 211, 238, .14); color: #ecfeff; }
       .dshm-dash .dshm-btn:focus-visible { outline: 2px solid rgba(103, 232, 249, .75); outline-offset: 2px; }
-      .dshm-dash .dshm-dash-hero { padding: 22px 22px 18px; overflow: hidden; isolation: isolate; z-index: 1; animation: dshmRise .45s var(--ease) both; }
+      .dshm-dash .dshm-dash-hero { padding: 22px 22px 18px; overflow: visible; isolation: isolate; z-index: 5; animation: dshmRise .45s var(--ease) both; }
       .dshm-dash .dshm-dash-hero-glow { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; }
       .dshm-dash .dshm-dash-hero-glow::before, .dshm-dash .dshm-dash-hero-glow::after { content: ''; position: absolute; width: 340px; height: 340px; border-radius: 999px; pointer-events: none; opacity: .6; }
       .dshm-dash .dshm-dash-hero-glow::before { top: -210px; left: -80px; background: radial-gradient(circle, rgba(139, 92, 246, .9) 0%, rgba(139, 92, 246, 0) 68%); animation: dshmAurora 10s ease-in-out infinite; }
@@ -596,6 +614,17 @@ window.__ModuleLoader__.load({
       .dshm-dash .dshm-dash-workspace-label { font-size: 12px; font-weight: 650; color: rgba(226, 232, 240, .84); white-space: nowrap; }
       .dshm-dash .dshm-dash-select { flex: 1 1 220px; width: auto; max-width: 100%; padding: 8px 11px; border-radius: 11px; border: 1px solid rgba(184, 200, 255, .3); background: rgba(8, 13, 32, .66); color: #e2e8f0; font-size: 13px; outline: none; transition: border-color .2s ease, box-shadow .2s ease; }
       .dshm-dash .dshm-dash-select:focus { border-color: rgba(103, 232, 249, .8); box-shadow: 0 0 0 3px rgba(34, 211, 238, .13); }
+      .dshm-dash .dshm-dash-ws-picker { flex: 1 1 240px; width: 300px; max-width: 100%; }
+      .dshm-dash .dshm-dash-ws-picker .dshm-wsp-input { padding: 8px 34px 8px 11px; border-radius: 11px; border: 1px solid rgba(184, 200, 255, .3); background: rgba(8, 13, 32, .66); color: #e2e8f0; font-size: 13px; }
+      .dshm-dash .dshm-dash-ws-picker .dshm-wsp-input::placeholder { color: rgba(148, 163, 184, .8); }
+      .dshm-dash .dshm-dash-ws-picker .dshm-wsp-input:focus { border-color: rgba(103, 232, 249, .8); box-shadow: 0 0 0 3px rgba(34, 211, 238, .13); }
+      .dshm-dash .dshm-dash-ws-picker .dshm-wsp-toggle { position: absolute; overflow: visible; color: #cbd5f5; }
+      .dshm-dash .dshm-dash-ws-picker .dshm-wsp-list { max-height: 300px; border-radius: 12px; border: 1px solid rgba(148, 163, 184, .4); background: #0b1024; color: #e2e8f0; box-shadow: 0 18px 40px rgba(0, 0, 0, .5); }
+      .dshm-dash .dshm-dash-ws-picker .dshm-wsp-option { padding: 7px 10px; }
+      .dshm-dash .dshm-dash-ws-picker .dshm-wsp-option.is-active, .dshm-dash .dshm-dash-ws-picker .dshm-wsp-option:hover { background: rgba(99, 102, 241, .28); }
+      .dshm-dash .dshm-dash-ws-picker .dshm-wsp-option.is-selected .dshm-wsp-option-title { color: #67e8f9; }
+      .dshm-dash .dshm-dash-ws-picker .dshm-wsp-option-path { color: rgba(148, 163, 184, .9); }
+      .dshm-dash .dshm-dash-ws-picker .dshm-wsp-empty { color: rgba(148, 163, 184, .9); }
       .dshm-dash .dshm-dash-meta { margin-left: auto; font-size: 11.5px; line-height: 1.55; color: rgba(203, 213, 225, .72); text-align: right; }
       .dshm-dash .dshm-dash-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
       .dshm-dash .dshm-dash-stat { position: relative; overflow: hidden; border-radius: 16px; padding: 14px 16px; animation: dshmRise .5s var(--ease) both; }
@@ -609,6 +638,9 @@ window.__ModuleLoader__.load({
       .dshm-dash .dshm-dash-stat--amber { --dshm-accent: #fbbf24; }
       .dshm-dash .dshm-dash-stat-value { position: relative; z-index: 1; font-size: 25px; line-height: 1.15; font-weight: 760; color: #f8fafc; }
       .dshm-dash .dshm-dash-stat-label { position: relative; z-index: 1; margin-top: 4px; font-size: 11.5px; color: rgba(203, 213, 225, .74); }
+      .dshm-dash .dshm-dash-ws-search-row { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+      .dshm-dash .dshm-dash-ws-search { flex: 1 1 auto; max-width: 560px; }
+      .dshm-dash .dshm-dash-ws-search .dshm-dash-search-input { padding: 10px 12px 10px 32px; border-radius: 12px; font-size: 13px; }
       .dshm-dash .dshm-ws-pick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
       .dshm-dash .dshm-ws-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 18px 18px 16px; border-radius: 20px; color: inherit; font: inherit; cursor: pointer; animation: dshmRise .5s var(--ease) both; }
       .dshm-dash .dshm-ws-card:nth-child(2) { animation-delay: .07s; }
@@ -649,6 +681,7 @@ window.__ModuleLoader__.load({
       .dshm-dash .topo-core-sub { font-size: 9px; fill: rgba(224, 231, 255, .82); }
       .dshm-dash .topo-core-path { font-size: 7.6px; fill: rgba(203, 213, 235, .62); }
       .dshm-dash .topo-node { cursor: pointer; outline: none; }
+      .dshm-dash .topo-edge { pointer-events: none; }
       .dshm-dash .topo-node .topo-dot { transform-box: fill-box; transform-origin: center; transition: transform .22s var(--ease), filter .22s var(--ease); }
       .dshm-dash .topo-node .topo-halo { transform-box: fill-box; transform-origin: center; transition: transform .22s var(--ease), opacity .22s ease; }
       .dshm-dash .topo-node:hover .topo-dot, .dshm-dash .topo-node:focus-visible .topo-dot { transform: scale(1.45); filter: drop-shadow(0 0 8px var(--c, #a5b4fc)) brightness(1.15); }
@@ -920,6 +953,7 @@ window.__ModuleLoader__.load({
         dashboardSubtitle: 'Pick a workspace first, then see a topology centered on it: each session extends outward as an arm, and the newer a memory the closer it sits to the center. Click a memory to reveal its own forgetting curve on the right. The dashboard is read-only and never counts as a review.',
         dashboardWorkspaceLabel: 'Workspace',
         dashboardWorkspaceSelect: 'Select a workspace…',
+        dashboardWorkspaceSearch: 'Search workspaces by name or path…',
         dashboardEmptyPrompt: 'Select a workspace above to view its forgetting curve and active memories.',
         dashboardSummaryArchived: 'Archived',
         dashboardNoWorkspaces: 'No DSH workspace is available yet.',
@@ -1183,6 +1217,7 @@ window.__ModuleLoader__.load({
         dashboardSubtitle: '先选择工作区，再查看以工作区为中心的记忆拓扑：不同会话的分支从中心向四周延伸，记忆越新离中心越近；点击某条记忆后，在右侧查看这条记忆自己的遗忘曲线。仪表盘只读，不会算作复习。',
         dashboardWorkspaceLabel: '工作区',
         dashboardWorkspaceSelect: '请选择工作区…',
+        dashboardWorkspaceSearch: '按名称或路径搜索工作区…',
         dashboardEmptyPrompt: '先在上方选择一个工作区，再查看它的遗忘曲线和活跃记忆。',
         dashboardSummaryArchived: '已归档',
         dashboardNoWorkspaces: '暂无可选的 DSH 工作区。',
@@ -1440,6 +1475,7 @@ window.__ModuleLoader__.load({
           const [dashSelectedId, setDashSelectedId] = useState('')
           const [dashRemain, setDashRemain] = useState(15)
           const [dashSearch, setDashSearch] = useState('')
+          const [dashWorkspaceQuery, setDashWorkspaceQuery] = useState('')
           const [dashType, setDashType] = useState('all')
           const [dashPinned, setDashPinned] = useState(false)
           const [dashSort, setDashSort] = useState('urgency')
@@ -2544,6 +2580,7 @@ window.__ModuleLoader__.load({
             setDashboardHoverState(null)
             setDashType('all')
             setDashSearch('')
+            setDashWorkspaceQuery('')
             setDashPinned(false)
             if (dashListRef.current) dashListRef.current.scrollTop = 0
           }, [dashboardWorkspaceId])
@@ -2650,25 +2687,20 @@ window.__ModuleLoader__.load({
               h('stop', { offset: '100%', stopColor: '#0b1030' }),
             ))
             const safeId = id => String(id).replace(/[^A-Za-z0-9_-]/g, '_')
-            topo.nodes.forEach(node => {
-              const m = node.memory
-              const dx = node.x - C.cx
-              const dy = node.y - C.cy
-              const len = Math.hypot(dx, dy) || 1
-              const ux = dx / len
-              const uy = dy / len
-              const x1 = C.cx + C.coreRadius * ux
-              const y1 = C.cy + C.coreRadius * uy
-              const x2 = node.x - (node.dotR + 3) * ux
-              const y2 = node.y - (node.dotR + 3) * uy
+            topo.arms.forEach(arm => {
+              const x1 = C.cx + C.coreRadius * arm.cos
+              const y1 = C.cy + C.coreRadius * arm.sin
+              const x2 = C.cx + arm.endR * arm.cos
+              const y2 = C.cy + arm.endR * arm.sin
               defs.push(h('linearGradient', {
-                key: 'edge-' + node.id,
-                id: 'dshmTopoEdge-' + safeId(node.id),
+                key: 'arm-' + arm.key,
+                id: 'dshmTopoArm-' + safeId(arm.key),
                 gradientUnits: 'userSpaceOnUse',
                 x1: x1.toFixed(1), y1: y1.toFixed(1), x2: x2.toFixed(1), y2: y2.toFixed(1),
               },
-                h('stop', { offset: '0%', stopColor: node.arm.color, stopOpacity: 0.10 }),
-                h('stop', { offset: '100%', stopColor: node.arm.color, stopOpacity: 0.72 }),
+                h('stop', { offset: '0%', stopColor: arm.color, stopOpacity: 0.08 }),
+                h('stop', { offset: '55%', stopColor: arm.color, stopOpacity: 0.42 }),
+                h('stop', { offset: '100%', stopColor: arm.color, stopOpacity: 0.78 }),
               ))
             })
             const parts = []
@@ -2677,24 +2709,41 @@ window.__ModuleLoader__.load({
               parts.push(h('circle', { key: 'ring-' + r, cx: C.cx, cy: C.cy, r, fill: 'none', stroke: 'rgba(165,180,252,.09)', strokeWidth: 1, strokeDasharray: '2 7' }))
             })
             parts.push(h('circle', { key: 'orbit', className: 'topo-orbit', cx: C.cx, cy: C.cy, r: 196, fill: 'none', stroke: 'rgba(125,211,252,.2)', strokeWidth: 1, strokeDasharray: '3 10' }))
-            topo.nodes.forEach(node => {
-              const selected = node.id === selectedId
-              const dx = node.x - C.cx
-              const dy = node.y - C.cy
-              const len = Math.hypot(dx, dy) || 1
-              const ux = dx / len
-              const uy = dy / len
-              parts.push(h('line', {
-                key: 'edge-line-' + node.id,
-                className: 'topo-edge' + (selected ? ' is-selected' : ''),
-                x1: (C.cx + C.coreRadius * ux).toFixed(1),
-                y1: (C.cy + C.coreRadius * uy).toFixed(1),
-                x2: (node.x - (node.dotR + 3) * ux).toFixed(1),
-                y2: (node.y - (node.dotR + 3) * uy).toFixed(1),
-                stroke: 'url(#dshmTopoEdge-' + safeId(node.id) + ')',
-                strokeWidth: selected ? 2 : 1.25,
+            // One polyline per arm: core edge -> memory 1 -> memory 2 -> ...,
+            // so memories of a session are joined in series as a zigzag. The
+            // selected memory highlights the segments that pass through it.
+            topo.arms.forEach(arm => {
+              const armNodes = Array.isArray(arm.nodes) ? arm.nodes : []
+              if (armNodes.length === 0) return
+              const startX = C.cx + C.coreRadius * arm.cos
+              const startY = C.cy + C.coreRadius * arm.sin
+              const pt = point => point.x.toFixed(1) + ',' + point.y.toFixed(1)
+              const points = [pt({ x: startX, y: startY })].concat(armNodes.map(pt)).join(' ')
+              parts.push(h('polyline', {
+                key: 'arm-line-' + arm.key,
+                className: 'topo-edge topo-arm-edge',
+                points,
+                fill: 'none',
+                stroke: 'url(#dshmTopoArm-' + safeId(arm.key) + ')',
+                strokeWidth: 1.6,
                 strokeLinecap: 'round',
-                style: selected ? { filter: 'drop-shadow(0 0 5px ' + node.arm.color + ')' } : undefined,
+                strokeLinejoin: 'round',
+              }))
+              const selectedIndex = armNodes.findIndex(node => node.id === selectedId)
+              if (selectedIndex < 0) return
+              const selectedNode = armNodes[selectedIndex]
+              const highlight = [pt(selectedIndex > 0 ? armNodes[selectedIndex - 1] : { x: startX, y: startY }), pt(selectedNode)]
+              if (armNodes[selectedIndex + 1]) highlight.push(pt(armNodes[selectedIndex + 1]))
+              parts.push(h('polyline', {
+                key: 'arm-line-selected-' + arm.key,
+                className: 'topo-edge topo-arm-edge is-selected',
+                points: highlight.join(' '),
+                fill: 'none',
+                stroke: selectedNode.color,
+                strokeWidth: 2.2,
+                strokeLinecap: 'round',
+                strokeLinejoin: 'round',
+                style: { filter: 'drop-shadow(0 0 5px ' + selectedNode.color + ')' },
               }))
             })
             topo.arms.forEach(arm => {
@@ -2979,20 +3028,22 @@ window.__ModuleLoader__.load({
               ),
               h('div', { className: 'dshm-dash-toolbar' },
                 h('label', { className: 'dshm-dash-workspace-label', htmlFor: 'dash-ws-select' }, t('dashboardWorkspaceLabel')),
-                h('select', {
+                h(WorkspacePicker, {
                   id: 'dash-ws-select',
-                  className: 'dshm-dash-select',
-                  style: selectStyle,
+                  className: 'dshm-dash-ws-picker',
+                  items: allWorkspaces,
                   value: dashboardWorkspaceId,
-                  onChange: event => {
-                    setDashboardWorkspaceId(event.target.value)
+                  placeholder: t('dashboardWorkspaceSelect'),
+                  ariaLabel: t('dashboardWorkspaceLabel'),
+                  toggleLabel: t('workspacePickerToggle'),
+                  noMatchLabel: t('pickerNoMatch'),
+                  onChange: id => {
+                    if (!id || id === dashboardWorkspaceId) return
+                    setDashboardWorkspaceId(id)
                     setDashSelectedId('')
                     setDashboardHoverState(null)
                   },
-                },
-                  h('option', { value: '', style: optionStyle }, t('dashboardWorkspaceSelect')),
-                  allWorkspaces.map(item => h('option', { key: item.id, value: item.id, style: optionStyle }, workspaceDisplayName(item))),
-                ),
+                }),
                 h('div', { className: 'dshm-dash-meta' }, metaParts.join(' · ')),
               ),
             )
@@ -3028,31 +3079,49 @@ window.__ModuleLoader__.load({
                   h('section', { key: 'none', className: 'dshm-dash-empty-state dshm-glass dshm-dash-panel' }, t('dashboardNoWorkspaces')),
                 ])
               }
+              const filteredWorkspaces = filterWorkspaceList(allWorkspaces, dashWorkspaceQuery)
               return root([
                 hero,
-                h('div', { key: 'picker', className: 'dshm-ws-pick' },
-                  allWorkspaces.map(item => h('button', {
-                    key: item.id,
-                    type: 'button',
-                    className: 'dshm-ws-card dshm-glass dshm-lift',
-                    onClick: () => {
-                      setDashboardWorkspaceId(item.id)
-                      setDashSelectedId('')
-                      setDashboardHoverState(null)
-                    },
-                  },
-                    h('span', { className: 'dshm-ws-icon', 'aria-hidden': 'true' }, '✦'),
-                    h('span', { className: 'dshm-ws-name' }, workspaceDisplayName(item)),
-                    h('span', { className: 'dshm-ws-path' }, item.path || t('dashboardNoPath')),
-                    h('span', { className: 'dshm-ws-desc' }, item.detached === true ? t('dashboardDetachedDesc') : t('dashboardWsDesc')),
-                    h('span', { className: 'dshm-ws-chips' },
-                      h('span', { className: 'dshm-dash-chip' }, tf('dashboardWsActive', { count: Number(item.activeCount) || 0 })),
-                      h('span', { className: 'dshm-dash-chip' }, tf('dashboardWsPinned', { count: Number(item.pinnedCount) || 0 })),
-                      h('span', { className: 'dshm-dash-chip dshm-dash-chip--archived' }, tf('dashboardWsArchived', { count: Number(item.archivedCount) || 0 })),
-                    ),
-                    h('span', { className: 'dshm-ws-go' }, t('dashboardEnterTopology')),
-                  )),
+                h('div', { key: 'picker-search', className: 'dshm-dash-ws-search-row' },
+                  h('div', { className: 'dshm-dash-search dshm-dash-ws-search' },
+                    h('span', { className: 'dshm-dash-search-icon', 'aria-hidden': 'true' }, '⌕'),
+                    h('input', {
+                      id: 'dash-ws-search',
+                      type: 'search',
+                      className: 'dshm-dash-search-input',
+                      value: dashWorkspaceQuery,
+                      placeholder: t('dashboardWorkspaceSearch'),
+                      'aria-label': t('dashboardWorkspaceSearch'),
+                      autoComplete: 'off',
+                      onChange: event => setDashWorkspaceQuery(event.target.value),
+                    }),
+                  ),
                 ),
+                filteredWorkspaces.length === 0
+                  ? h('section', { key: 'picker-nomatch', className: 'dshm-dash-empty-state dshm-glass dshm-dash-panel' }, t('pickerNoMatch'))
+                  : h('div', { key: 'picker', className: 'dshm-ws-pick' },
+                    filteredWorkspaces.map(item => h('button', {
+                      key: item.id,
+                      type: 'button',
+                      className: 'dshm-ws-card dshm-glass dshm-lift',
+                      onClick: () => {
+                        setDashboardWorkspaceId(item.id)
+                        setDashSelectedId('')
+                        setDashboardHoverState(null)
+                      },
+                    },
+                      h('span', { className: 'dshm-ws-icon', 'aria-hidden': 'true' }, '✦'),
+                      h('span', { className: 'dshm-ws-name' }, workspaceDisplayName(item)),
+                      h('span', { className: 'dshm-ws-path' }, item.path || t('dashboardNoPath')),
+                      h('span', { className: 'dshm-ws-desc' }, item.detached === true ? t('dashboardDetachedDesc') : t('dashboardWsDesc')),
+                      h('span', { className: 'dshm-ws-chips' },
+                        h('span', { className: 'dshm-dash-chip' }, tf('dashboardWsActive', { count: Number(item.activeCount) || 0 })),
+                        h('span', { className: 'dshm-dash-chip' }, tf('dashboardWsPinned', { count: Number(item.pinnedCount) || 0 })),
+                        h('span', { className: 'dshm-dash-chip dshm-dash-chip--archived' }, tf('dashboardWsArchived', { count: Number(item.archivedCount) || 0 })),
+                      ),
+                      h('span', { className: 'dshm-ws-go' }, t('dashboardEnterTopology')),
+                    )),
+                  ),
                 h('p', { key: 'hint', className: 'dshm-dash-note dshm-ws-hint' }, t('dashboardPickerHint')),
               ])
             }
