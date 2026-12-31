@@ -2,6 +2,25 @@
 
 本文件记录 `@rgdsgz/dsh-memory` 的用户可见变更。版本号遵循语义化版本。
 
+## 0.7.0 — 2026-12-31
+
+### 新增与变更
+
+- **记忆星图仪表盘**：
+  - 仪表盘重做为「星空玻璃」风格：先通过工作区卡片或顶部下拉框选择工作区，再以工作区为中心展示会话拓扑。
+  - 每条臂代表一个写作会话（按 `originSessionId` 分组），最多 7 个会话各占一臂，多出的会话合并到灰色的「其他会话」臂；节点离中心的远近按最近更新时间排名，越新的记忆离中心越近。
+  - 节点颜色按所属会话区分，固定记忆统一为金色并带外环；悬停节点或列表项弹出摘要提示（标题、摘要、权重、剩余时间、更新时间）。
+  - 点击节点或列表项选中记忆后，右侧才渲染**这条记忆自己的遗忘曲线**（横轴为当前生效周期，高亮点标出当前位置与权重，固定记忆为 100% 水平线）；未选中时不画任何曲线。再次点击、点 ×、点击空白处或按 Esc 取消选中。
+  - 活跃记忆列表支持标题搜索、类型 / 仅固定筛选、四种排序与筛选计数；手动刷新与 15 秒自动刷新保留选中、搜索、筛选、排序与滚动位置；≤ 900px 时自动上下排列，尊重 `prefers-reduced-motion`。
+- **幂律遗忘曲线**：权重公式由指数衰减改为幂律 `w(x) = 1 / (1 + 19x)`（幂指数固定为 1）；写入时 100%，周期结束时保留 5% 残值（0.05），位置到达 1 时仍照常自动归档。复习回拨、固定保护与惰性结算规则不变。界面显示权重时，低于 10% 向下截断保留一位小数（`5.0%` 不会四舍五入成 `10%`），其余四舍五入为整数百分比。`GET /dashboard` 的 `curve` 变为 `{ exponent: 1, steepness: 19, residual: 0.05 }`，每条记忆新增 `originSessionId`。
+- **玻璃效果稳定性修复**：移除仪表盘中的 `backdrop-filter` 与大面积动态模糊，改用分层半透明渐变模拟玻璃质感，修复在 DSH Desktop 设置面板中部分卡片变黑、消失以及鼠标移动时界面抽搐的问题。
+- **文档与预览图**：README、`docs/DETAIL.md` 与新界面一致（星图仪表盘、幂律曲线、权重显示规则、会话着色）；`docs/preview/` 更换为真实 DSH Desktop `0.4.0-rc.2` 的新界面截图（截取插件内容区域）。
+- **测试**：自动化测试共 **82 项**全部通过；以新的星图布局、单条曲线、权重格式与玻璃样式回归测试替换了旧仪表盘的聚合 / 坐标浮层测试。
+
+### English summary (0.7.0)
+
+Version 0.7.0 rebuilds the Memory dashboard as a "starry glass" star map. After choosing a workspace from the workspace cards or the compact select, the dashboard shows a workspace-centered topology with one arm per writing session (`originSessionId`, up to seven own arms plus a grey "other sessions" arm), newer memories closer to the center, nodes colored by session arm with pinned memories in gold, and rich hover tooltips. Clicking a node or a list card selects that memory, and only then does the right-hand panel render that memory's own forgetting curve (a flat 100% line for pinned memories). The list supports title search, type / pinned filters, four sort orders and filtered counts; manual and 15-second auto refresh keep state; the layout stacks at ≤ 900px and respects `prefers-reduced-motion`. The forgetting curve becomes a power law `w(x) = 1 / (1 + 19x)` with a 5% residual weight at cycle end, while archiving still triggers at position 1. Displayed percentages below 10% are truncated to one decimal and rounded otherwise. `/dashboard` now returns `curve: { exponent: 1, steepness: 19, residual: 0.05 }` and `originSessionId` per memory. Removing `backdrop-filter` and large animated blurs fixes black / missing glass cards and mouse-move jitter seen in the real DSH Desktop settings panel. README, DETAIL and the `docs/preview/` screenshots are refreshed. All 82 automated tests pass.
+
 ## 0.6.3 — 2026-12-30
 
 ### 新增与变更

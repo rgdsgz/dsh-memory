@@ -52,19 +52,25 @@ truth; `MEMORY.md` and `entries.json` are rebuilt from the active files after
 every change. Writes use a temporary file and rename in the same directory.
 `embeddings.json` is derived data and can be deleted at any time.
 
-## Ebbinghaus forgetting curve and archive tiers
+## Power-law forgetting curve and archive tiers
 
 Every workspace has an **active** tier (`memory/`) and an **archived** tier
 (`archive/`). The old count-based capacity limit was removed: a memory leaves
-the active tier when its forgetting curve reaches zero.
+the active tier when its forgetting curve reaches the end of the cycle
+(keeping a 5% residual weight).
 
 - The curve is always on (there is no enable switch). `memoryCycleDays` is the
   full forgetting horizon and is one of 7, 14 (default) or 28 days. A memory
   starts at normalized position `x = 0` (weight 1) when it is written or
-  restored, and reaches `x = 1` (weight 0) after the chosen cycle, at which
-  point it is archived automatically. The weight between endpoints follows
-  `(e^(-5x) - e^(-5)) / (1 - e^(-5))`, a normalized exponential Ebbinghaus
-  curve that reaches exactly zero at the end of the cycle.
+  restored, and reaches `x = 1` (weight 0.05) after the chosen cycle, at which
+  point it is archived automatically. The weight between endpoints is the
+  power-law curve `w(x) = 1 / (1 + 19x)` (`FORGETTING_STEEPNESS = 19`,
+  `FORGETTING_RESIDUAL = 0.05` in `lib/forgetting.js`; the power-law exponent
+  alpha is fixed at 1): the weight drops to 50% after 1/19 of the cycle and
+  flattens towards the 5% residual at the end. The curve is a progress concept: it never drives
+  ranking and only `position >= 1` triggers archiving. Interfaces that show a
+  weight percentage truncate below 10% to one decimal (so the 5% residual never
+  rounds to 10%) and round to an integer percentage otherwise.
 - `verificationCycleSeconds` is a **hidden verification/test-only** setting
   (integer 10–600 seconds; `0`, the default, disables it). It is not exposed
   in the settings UI; it is configured in the DSH profile's `cordis.patch.yml`
@@ -279,7 +285,7 @@ backward compatibility. Each request settles expiry before reading the payload:
 {
   "ok": true,
   "generatedAt": "2026-12-29T00:00:00.000Z",
-  "curve": { "timeConstants": 5 },
+  "curve": { "exponent": 1, "steepness": 19, "residual": 0.05 },
   "retention": { "memoryCycleDays": 14, "reviewBackFraction": 0.25, "verificationCycleSeconds": 0, "effectiveCycleMs": 1209600000 },
   "embedding": { "...": "..." },
   "semantic": { "...": "..." },
@@ -296,6 +302,7 @@ backward compatibility. Each request settles expiry before reading the payload:
           "id": "<memoryId>",
           "title": "<title>",
           "type": "project",
+          "originSessionId": "<sessionId or ''>",
           "pinned": false,
           "weight": 0.6123,
           "position": 0.3111,
@@ -322,22 +329,33 @@ backward compatibility. Each request settles expiry before reading the payload:
 - `averageWeight` (per workspace) is the mean `weight` of unpinned active
   memories rounded to 4 decimals, or `null` when there are none; it excludes
   pinned memories. `generatedAt` is an ISO timestamp.
-- The client (`client.js`) renders this as the **Memory dashboard**: a workspace
-  selector first (nothing is loaded or charted until a workspace is chosen),
-  four summary cards for the selected workspace (active memories, average
-  decaying weight, pinned memories, archived memories), and a main panel with
-  an SVG forgetting curve (weight 100% at write time to 0% at cycle end,
-  0/50/100% horizontal reference lines, a time axis expressed in the effective
-  cycle duration) plus one dot per active memory at its `(position, weight)`,
-  colored by type (`project`, `reference`, `feedback`, other) with a halo for
-  pinned memories. A pointer tooltip on the plot shows the hovered time and
-  weight coordinates with a highlighted dot and guide lines, and disappears on
-  `mouseleave`. The right-hand list shows title, type, pinned badge, weight
-  percentage and either remaining time (from `remainingMs`) or the pinned
-  label. The legend shows the day cycle or the verification cycle in seconds
-  plus the review-back fraction. While open with a selection, the dashboard
-  polls `GET /dashboard?workspaceId=<id>` every 15 seconds and has a manual
-  Refresh button; the endpoint is read-only and does not count as a review.
+- `originSessionId` is the session that wrote the memory (or the empty string
+  for legacy/imported entries without one). The dashboard uses it to group
+  memories into session arms.
+- The client (`client.js`) renders this as a star-map **Memory dashboard** in
+  the "starry glass" style. A workspace is chosen first (workspace cards plus
+  a compact select; nothing is loaded or charted until one is chosen). Four
+  summary cards show active count, average decaying weight, pinned count and
+  archived count. The main panel is a workspace-centered topology: the core
+  shows the workspace name and memory count; each arm is one writing
+  session (`originSessionId`), and the radius of a node is ranked by
+  `updatedAt` so newer memories sit closer to the center. Up to 7 sessions get
+  their own arm and the rest are grouped into a grey "other sessions" arm.
+  Node color follows the session arm (`DASH_SESSION_COLORS`); pinned memories
+  are drawn gold with a ring. Hovering a node or a list card
+  shows a tooltip (title, description, weight, remaining time, updated time,
+  up to 5 summary rows). Clicking a node or list card selects that memory;
+  only then does the right-hand detail panel render that memory's own
+  forgetting-curve SVG (power law from 100% at write time to the 5% residual
+  at cycle end, 0/50/100% reference lines, a time axis in the effective cycle,
+  a highlighted dot at the memory's current position); pinned memories show a
+  flat 100% line. Without a selection the panel shows an empty hint and no
+  curve. The list below shows active memories with weight percentage
+  (truncated to one decimal below 10%), remaining time, type and session
+  chips, plus title search, type/pinned filters and four sorts. The dashboard
+  is read-only and does not count as a review; while open it polls
+  `GET /dashboard?workspaceId=<id>` every 15 seconds and has a manual Refresh
+  button.
 
 Automatic summaries skip turns that called `memory_save` (including
 `memory_save_*`), turns whose tool calls are exclusively `memory_*` lookups, and
@@ -421,7 +439,8 @@ by the then-38 automated tests in `test/memory.test.js` and `test/features.test.
 plus real DSH Desktop UI verification of the batch flow and inline notices.
 
 Version 0.6.0 replaces the count-based capacity limit with the default
-Ebbinghaus forgetting curve above, adds the 7/14/28-day cycle and
+normalized exponential forgetting curve (replaced by the power law in 0.7.0),
+adds the 7/14/28-day cycle and
 review-back fraction settings, removes `maxActiveMemories` and the stale
 capacity eviction fields from the tool and Web API output, adds the
 `/dashboard` route and the Memory dashboard UI, adds the hidden
@@ -474,6 +493,29 @@ settings page, dashboard and workspace picker were re-verified in the real DSH
 Desktop `0.4.0-rc.2` UI while the 88-test suite still passes. This release
 raises the declared 0.4 prerelease baseline from `0.4.0-rc.1` to `0.4.0-rc.2`:
 `>=0.3.0-rc.5 <0.4.0-0 || >=0.4.0-rc.2 <0.5.0-0`.
+
+Version 0.7.0 rebuilds the Memory dashboard as a "starry glass" star map: the
+workspace picker shows workspace cards plus a compact select; the main panel is
+a workspace-centered topology where each arm is a writing session
+(`originSessionId`, up to 7 own arms plus a grey "other sessions" arm), newer
+memories sit closer to the center, nodes are colored by session arm, pinned
+memories are gold with a ring, and hovering a node or list card shows a bounded
+rich tooltip. Clicking a node or list card selects that memory, and only then
+does the right-hand panel render that memory's own power-law forgetting curve
+(`w(x) = 1 / (1 + 19x)`, 5% residual at cycle end, flat 100% line for pinned).
+Percentages below 10% are truncated to one decimal and rounded otherwise. The
+curve stays a progress concept and never drives search ranking. Removing
+`backdrop-filter` and large animated blurs (layered translucent gradients
+instead) fixes glass cards turning black or disappearing and mouse-move jitter
+seen in the real DSH Desktop settings panel. The `/dashboard` payload's `curve`
+becomes `{ exponent: 1, steepness: 19, residual: 0.05 }` and memories include
+`originSessionId`. README, DETAIL and the preview screenshots in
+`docs/preview/` are refreshed for the new UI. The suite now has **82** passing
+tests: the old aggregate / coordinate tests are replaced by topology layout,
+single-curve, weight-format and glass-style regression assertions. Verified in
+the real DSH Desktop `0.4.0-rc.2` UI: workspace selection, topology, hover
+tooltip, node and list selection, single curve, title search, refresh and the
+power-law settings copy.
 
 Validated against DSH Desktop `0.4.0-rc.1` on 2026-12-27 in an isolated
 `desktop` profile (separate DSH_HOME, real DSH Web shell): the Settings → 记忆

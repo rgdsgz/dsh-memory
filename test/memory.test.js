@@ -820,25 +820,42 @@ test('native select controls and option popups use opaque DSH theme colors', () 
   const clientSource = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
   assert.match(clientSource, /const selectStyle = \{[\s\S]*?color: 'var\(--dsw-alias-label-primary, CanvasText\)'[\s\S]*?background: 'var\(--dsw-alias-bg-layer-3, Canvas\)'/)
   assert.match(clientSource, /const optionStyle = \{[\s\S]*?color: 'var\(--dsw-alias-label-primary, CanvasText\)'[\s\S]*?background: 'var\(--dsw-alias-bg-layer-3, Canvas\)'/)
-  // The settings and dashboard workspace pickers are searchable comboboxes
-  // instead of native selects (0.6.2), so two selects and three options are gone.
-  assert.equal((clientSource.match(/h\('select'/g) || []).length, 7)
-  assert.equal((clientSource.match(/style: selectStyle/g) || []).length, 7)
-  assert.equal((clientSource.match(/h\('option'/g) || []).length, 14)
-  assert.equal((clientSource.match(/style: optionStyle/g) || []).length, 14)
+  // The workspace pickers are searchable comboboxes instead of native selects.
+  // The dashboard keeps its compact workspace shortcut and sort select.
+  assert.equal((clientSource.match(/h\('select'/g) || []).length, 9)
+  assert.equal((clientSource.match(/style: selectStyle/g) || []).length, 9)
+  assert.equal((clientSource.match(/h\('option'/g) || []).length, 20)
+  assert.equal((clientSource.match(/style: optionStyle/g) || []).length, 20)
 })
 
-test('memory dashboard requires a workspace selection and the curve tooltip follows the pointer', () => {
+test('memory dashboard requires a workspace selection and draws the star-map topology with a per-memory curve', () => {
   const clientSource = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
   assert.match(clientSource, /requestJson\(`\/dashboard\?workspaceId=\$\{encodeURIComponent\(dashboardWorkspaceId\)\}`\)/)
   assert.match(clientSource, /dashboardWorkspaceId/)
-  assert.match(clientSource, /onPointerMove: handlePointerMove/)
-  assert.match(clientSource, /onPointerLeave: handlePointerLeave/)
-  assert.match(clientSource, /className: 'dshm-dash-tip'/)
+  assert.match(clientSource, /function renderTopologySvg\(topo, selectedId, coreName, corePath\)/)
+  // renderTopologySvg is a nested helper with its own scope: everything it
+  // needs from the selected workspace must arrive as an argument. Referencing
+  // renderDashboard locals crashed the real dashboard as soon as a workspace
+  // with memories was selected.
+  const topoFn = clientSource.slice(
+    clientSource.indexOf('function renderTopologySvg('),
+    clientSource.indexOf('function renderTooltip('),
+  )
+  assert.ok(topoFn.length > 0)
+  assert.doesNotMatch(topoFn, /\bselectedProject\b/)
+  assert.doesNotMatch(topoFn, /\bwsName\b/)
+  assert.match(topoFn, /\bcoreName\b/)
+  assert.match(topoFn, /\bcorePath\b/)
+  // DSH session ids share the "session-" prefix; labels must show a unique
+  // short piece instead of the identical prefix for every session.
+  assert.match(clientSource, /function dashboardSessionShort\(id\) \{[\s\S]*?startsWith\('session-'\)[\s\S]*?\.slice\(0, 8\)/)
+  assert.match(clientSource, /function renderTooltip\(node, wsName\)/)
+  assert.match(clientSource, /function renderCurveSvg\(memory, cycleMs\)/)
+  assert.match(clientSource, /function buildDashboardTopology/)
+  assert.match(clientSource, /className: 'dshm-topo-tip'/)
   assert.match(clientSource, /dashboardCurveAria/)
-  assert.match(clientSource, /dshm-dash-tip-tags/)
+  assert.match(clientSource, /dshm-dash-detail/)
   assert.match(clientSource, /DASHBOARD_CSS/)
-  assert.match(clientSource, /function buildDashboardClusters/)
 })
 
 test('memory UI keeps the list and editor visible while switching memories', () => {

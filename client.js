@@ -104,19 +104,156 @@ window.__ModuleLoader__.load({
       background: 'var(--dsw-alias-bg-layer-3, Canvas)',
     }
 
-    // Dashboard-only presentation. Everything is scoped under .dshm-dash so
-    // the rest of the settings page keeps its plain, compact DSH look.
+    // Dashboard interaction model: geometry, helpers and pure filters shared by
+    // the dashboard UI and the unit tests.
     const DASHBOARD_TYPE_COLORS = { project: '#818cf8', reference: '#34d399', feedback: '#fbbf24', other: '#94a3b8' }
-    const DASH_GEOMETRY = { width: 600, height: 290, plotLeft: 58, plotRight: 588, plotTop: 30, plotBottom: 238, clusterDist: 15, kbSnap: 4.2 }
+    // Width 840 keeps the right-hand arm captions and outermost node labels
+    // inside the viewBox (rmax 310 + label extent) while staying centered.
+    const DASH_TOPO = { width: 840, height: 700, cx: 420, cy: 350, r0: 84, rMax: 310, stepMax: 15.5, stepMin: 3, wiggle: 4.5, coreRadius: 55 }
+    const DASH_PLOT = { width: 460, height: 264, left: 48, right: 446, top: 24, bottom: 212 }
     const DASH_KNOWN_TYPES = ['project', 'reference', 'feedback']
-    const DASHBOARD_TIP_MEMBERS = 5
-    const DASH_CURVE_RESIDUAL = Math.exp(-5)
+    const DASH_CURVE_RESIDUAL = 0.05
+    const DASH_CURVE_STEEPNESS = 19
+    // Readability caps: at most DASH_MAX_ARMS-1 sessions get their own arm and
+    // the remaining sessions are grouped on one "other sessions" arm.
+    const DASH_MAX_ARMS = 8
+    const DASH_ARM_START_ANGLE = -55
+    const DASH_SESSION_COLORS = ['#a78bfa', '#38bdf8', '#34d399', '#f472b6', '#fbbf24', '#fb7185', '#60a5fa', '#c084fc']
+    const DASH_OTHER_SESSION = '__other__'
+    const DASH_OTHER_COLOR = '#94a3b8'
 
+    // Power-law forgetting curve (same shape as lib/forgetting.js): weight 1 at
+    // the write time, 5% residual at the end of the cycle.
     function dashboardCurveWeight(position) {
-      const x = Math.min(1, Math.max(0, Number(position) || 0))
-      if (x <= 0) return 1
-      if (x >= 1) return 0
-      return Math.min(1, Math.max(0, (Math.exp(-5 * x) - DASH_CURVE_RESIDUAL) / (1 - DASH_CURVE_RESIDUAL)))
+      const numeric = Number(position)
+      if (!Number.isFinite(numeric) || numeric <= 0) return 1
+      if (numeric >= 1) return DASH_CURVE_RESIDUAL
+      return Math.min(1, Math.max(DASH_CURVE_RESIDUAL, 1 / (1 + DASH_CURVE_STEEPNESS * numeric)))
+    }
+
+    // Weight display: floor (truncate) at one decimal while below 10% so the
+    // end-of-cycle 5% residual never rounds up to 10%, plain integer otherwise.
+    function formatDashboardPercent(weight) {
+      const fraction = Math.max(0, Number(weight) || 0)
+      const percent = Math.min(100, Math.max(0, fraction * 100))
+      if (percent <= 0) return '0%'
+      if (percent < 10) return `${(Math.floor(percent * 10 + 1e-9) / 10).toFixed(1)}%`
+      return `${Math.round(percent)}%`
+    }
+
+    function shortMemoryTitle(title, max) {
+      const text = String(title === null || title === undefined ? '' : title).trim()
+      const limit = Number(max) > 2 ? Number(max) : 10
+      if (text.length <= limit) return text
+      return text.slice(0, limit - 1) + '…'
+    }
+
+    function dashboardSessionNow(memories, nowMs) {
+      const now = nowMs === undefined ? Date.now() : Number(nowMs)
+      return Number.isFinite(now) ? now : Date.now()
+    }
+
+    // Builds a workspace-centered topology: sessions are arms, rank (newest
+    // first) sets the radius so newer memories sit closer to the center.
+    function buildDashboardTopology(memories, nowMs) {
+      const list = (Array.isArray(memories) ? memories : [])
+        .filter(memory => memory && (memory.id === 0 || memory.id))
+      const ordered = list.map((memory, index) => {
+        const updated = dashboardUpdatedMs(memory)
+        return { memory, updated, index }
+      }).sort((a, b) => (b.updated - a.updated) || (a.index - b.index))
+      const rankById = new Map(ordered.map((entry, rank) => [String(entry.memory.id), rank]))
+      const sessionKey = memory => {
+        const raw = memory && memory.originSessionId
+        return raw === null || raw === undefined ? '' : String(raw).trim()
+      }
+      const sessions = new Map()
+      ordered.forEach(entry => {
+        const key = sessionKey(entry.memory)
+        if (!sessions.has(key)) sessions.set(key, { key, updated: 0, memories: [] })
+        const bucket = sessions.get(key)
+        bucket.memories.push({ memory: entry.memory, updated: entry.updated })
+        if (entry.updated > bucket.updated) bucket.updated = entry.updated
+      })
+      const sorted = Array.from(sessions.values()).sort((a, b) => (b.updated - a.updated) || String(a.key).localeCompare(String(b.key)))
+      const arms = []
+      if (sorted.length <= DASH_MAX_ARMS) {
+        sorted.forEach((bucket, index) => {
+          arms.push({ key: bucket.key, title: '', color: bucket.key ? DASH_SESSION_COLORS[index % DASH_SESSION_COLORS.length] : DASH_OTHER_COLOR, grouped: false, members: bucket.memories })
+        })
+      } else {
+        const own = sorted.slice(0, DASH_MAX_ARMS - 1)
+        const rest = sorted.slice(DASH_MAX_ARMS - 1)
+        own.forEach((bucket, index) => {
+          arms.push({ key: bucket.key, title: '', color: DASH_SESSION_COLORS[index % DASH_SESSION_COLORS.length], grouped: false, members: bucket.memories })
+        })
+        arms.push({
+          key: DASH_OTHER_SESSION,
+          title: '',
+          color: DASH_OTHER_COLOR,
+          grouped: true,
+          members: rest.reduce((all, bucket) => all.concat(bucket.memories), []),
+        })
+      }
+      const total = ordered.length
+      const count = arms.length
+      const step = count > 0
+        ? (total > 1 ? Math.min(DASH_TOPO.stepMax, Math.max(DASH_TOPO.stepMin, (DASH_TOPO.rMax - DASH_TOPO.r0) / (total - 1))) : DASH_TOPO.stepMax)
+        : DASH_TOPO.stepMax
+      const nodes = []
+      arms.forEach((arm, armIndex) => {
+        const angle = DASH_ARM_START_ANGLE + (count > 0 ? (360 / count) * armIndex : 0)
+        const rad = angle * Math.PI / 180
+        const cos = Math.cos(rad)
+        const sin = Math.sin(rad)
+        arm.angle = angle
+        arm.cos = cos
+        arm.sin = sin
+        arm.endR = DASH_TOPO.r0
+        arm.members.forEach((entry, memberIndex) => {
+          const rank = rankById.get(String(entry.memory.id)) || 0
+          // Spread one arm's own memories over the radius so the newest of
+          // that session sits nearest the center and large sessions stay
+          // readable instead of stacking on the global rank spacing.
+          const span = DASH_TOPO.rMax - DASH_TOPO.r0
+          const r = arm.members.length <= 1
+            ? DASH_TOPO.r0
+            : DASH_TOPO.r0 + span * (memberIndex / (arm.members.length - 1))
+          const wiggle = (memberIndex % 2 === 0 ? -1 : 1) * DASH_TOPO.wiggle
+          const dotAngle = (angle + wiggle) * Math.PI / 180
+          const x = DASH_TOPO.cx + r * Math.cos(dotAngle)
+          const y = DASH_TOPO.cy + r * Math.sin(dotAngle)
+          if (r > arm.endR) arm.endR = r
+          nodes.push({
+            id: String(entry.memory.id),
+            memory: entry.memory,
+            arm,
+            r,
+            rank,
+            rankWiggle: wiggle,
+            x,
+            y,
+            dotR: entry.memory.pinned === true ? 7.5 : 6.5,
+            color: entry.memory.pinned === true ? '#fbbf24' : arm.color,
+          })
+        })
+      })
+      return {
+        nodes,
+        arms,
+        step,
+        sessionCount: sorted.length,
+        center: { x: DASH_TOPO.cx, y: DASH_TOPO.cy },
+      }
+    }
+
+    function dashboardNodeLabel(node) {
+      if (!node || !node.arm) return ''
+      const angle = node.arm.angle
+      const cos = Math.cos(angle * Math.PI / 180)
+      if (cos > 0.25) return 'start'
+      if (cos < -0.25) return 'end'
+      return 'middle'
     }
 
     function workspaceDisplayName(item) {
@@ -130,6 +267,15 @@ window.__ModuleLoader__.load({
       const token = raw.toLowerCase()
       return list.filter(item => item && [item.title, item.path, item.id]
         .some(value => String(value === null || value === undefined ? '' : value).toLowerCase().includes(token)))
+    }
+
+    // Session ids in DSH look like "session-<uuid>"; the shared "session-"
+    // prefix carries no information, so show a short piece of the unique id.
+    function dashboardSessionShort(id) {
+      const raw = String(id === null || id === undefined ? '' : id).trim()
+      if (!raw) return ''
+      const unique = raw.toLowerCase().startsWith('session-') ? raw.slice('session-'.length) : raw
+      return unique.slice(0, 8)
     }
 
     // A small, DOM-free state machine for the searchable workspace picker. The
@@ -189,40 +335,6 @@ window.__ModuleLoader__.load({
       return current
     }
 
-    function buildDashboardClusters(memories) {
-      const list = Array.isArray(memories) ? memories.slice() : []
-      const plotWidth = DASH_GEOMETRY.plotRight - DASH_GEOMETRY.plotLeft
-      const plotHeight = DASH_GEOMETRY.plotBottom - DASH_GEOMETRY.plotTop
-      list.sort((a, b) => (Number(a.position) || 0) - (Number(b.position) || 0))
-      const groups = []
-      list.forEach(memory => {
-        const x = DASH_GEOMETRY.plotLeft + (Number(memory.position) || 0) * plotWidth
-        const last = groups[groups.length - 1]
-        if (last && x - last.maxX <= DASH_GEOMETRY.clusterDist) {
-          last.members.push(memory)
-          last.maxX = x
-        } else {
-          groups.push({ members: [memory], maxX: x })
-        }
-      })
-      return groups.map((group, index) => {
-        const meanX = group.members.reduce((sum, memory) => (
-          sum + DASH_GEOMETRY.plotLeft + (Number(memory.position) || 0) * plotWidth
-        ), 0) / group.members.length
-        const position = Math.min(1, Math.max(0, (meanX - DASH_GEOMETRY.plotLeft) / plotWidth))
-        const weight = dashboardCurveWeight(position)
-        return {
-          id: `c${index}`,
-          members: group.members,
-          memberIds: group.members.map(memory => memory.id),
-          position,
-          weight,
-          x: meanX,
-          y: DASH_GEOMETRY.plotTop + (1 - weight) * plotHeight,
-        }
-      })
-    }
-
     function dashboardMemoryTitle(memory) {
       return String((memory && memory.title) || '')
     }
@@ -263,67 +375,6 @@ window.__ModuleLoader__.load({
           || byTitle(a, b))
       }
       return list
-    }
-
-    function pruneDashboardHover(hover, ids) {
-      if (!hover) return null
-      const has = id => (ids instanceof Set ? ids.has(id) : Array.isArray(ids) ? ids.includes(id) : false)
-      if (hover.kind === 'memory') return has(hover.id) ? hover : null
-      if (hover.kind === 'cluster') {
-        const remain = (hover.ids || []).filter(has)
-        if (remain.length === 0) return null
-        if (remain.length === 1) return { kind: 'memory', id: remain[0], source: hover.source }
-        if (remain.length === (hover.ids || []).length) return hover
-        return { kind: 'cluster', ids: remain, source: hover.source }
-      }
-      return hover
-    }
-
-    function pruneDashboardSelection(selected, ids) {
-      if (!Array.isArray(selected) || selected.length === 0) return null
-      const has = id => (ids instanceof Set ? ids.has(id) : Array.isArray(ids) ? ids.includes(id) : false)
-      const keep = selected.filter(has)
-      if (keep.length === 0) return null
-      return keep.length === selected.length ? selected : keep
-    }
-
-    function toggleDashboardSelection(selected, ids) {
-      const current = Array.isArray(selected) ? selected : []
-      const targets = (Array.isArray(ids) ? ids : []).filter(id => id !== undefined && id !== null)
-      if (targets.length === 0) return current
-      const allSelected = targets.every(id => current.includes(id))
-      if (allSelected) return current.filter(id => !targets.includes(id))
-      return current.concat(targets.filter(id => !current.includes(id)))
-    }
-
-    function dashboardHoverSig(hover) {
-      if (!hover) return ''
-      if (hover.kind === 'curve') return `curve:${(Number(hover.position) || 0).toFixed(4)}`
-      if (hover.kind === 'memory') return `memory:${hover.id}:${hover.source || 'chart'}`
-      return `cluster:${(hover.ids || []).join('|')}:${hover.source || 'chart'}`
-    }
-
-    function dashboardClusterForHover(clusters, hover) {
-      if (!hover || !Array.isArray(clusters)) return null
-      const id = hover.kind === 'memory' ? hover.id : hover.kind === 'cluster' ? (hover.ids || [])[0] : null
-      if (!id) return null
-      return clusters.find(candidate => candidate.memberIds.includes(id)) || null
-    }
-
-    function findDashboardCluster(clusters, point, scale) {
-      if (!Array.isArray(clusters) || !point) return null
-      const threshold = 18 / (scale > 0 ? scale : 1)
-      let best = null
-      let bestDistance = Infinity
-      clusters.forEach(candidate => {
-        const distance = Math.hypot(point.x - candidate.x, point.y - candidate.y)
-        const radius = candidate.members.length > 1 ? threshold + 2 : threshold
-        if (distance <= radius && distance < bestDistance) {
-          best = candidate
-          bestDistance = distance
-        }
-      })
-      return best
     }
 
     function dashboardRelativeParts(thenMs, nowMs) {
@@ -489,169 +540,222 @@ window.__ModuleLoader__.load({
     // Dashboard-only presentation. Everything is scoped under .dshm-dash so
     // the rest of the settings page keeps its plain, compact DSH look.
     const DASHBOARD_CSS = `
-      @keyframes dshmAurora { 0%, 100% { transform: translate3d(-8%, -6%, 0) scale(1); } 50% { transform: translate3d(7%, 5%, 0) scale(1.16); } }
-      @keyframes dshmFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
-      @keyframes dshmPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .42; transform: scale(.76); } }
-      @keyframes dshmDraw { from { stroke-dashoffset: 1400; } to { stroke-dashoffset: 0; } }
-      @keyframes dshmShimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
-      @keyframes dshmRise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
-      @keyframes dshmSpin { to { transform: rotate(360deg); } }
-      .dshm-dash { position: relative; margin-top: 16px; color: inherit; font-variant-numeric: tabular-nums; }
-      .dshm-dash *, .dshm-dash *::before, .dshm-dash *::after { box-sizing: border-box; }
-      .dshm-dash-hero { position: relative; overflow: visible; isolation: isolate; z-index: 5; border: 1px solid rgba(129,140,248,.35); border-radius: 18px; padding: 22px 22px 18px; background: linear-gradient(135deg, rgba(76,61,180,.34), rgba(27,40,74,.72) 42%, rgba(12,74,92,.58) 100%); box-shadow: 0 18px 50px rgba(0,0,0,.22), inset 0 1px 0 rgba(255,255,255,.10); animation: dshmRise .45s ease-out both; }
-      .dshm-dash-hero-glow { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; }
-      .dshm-dash-hero-glow::before, .dshm-dash-hero-glow::after { content: ''; position: absolute; width: 320px; height: 320px; border-radius: 999px; filter: blur(16px); pointer-events: none; opacity: .55; }
-      .dshm-dash-hero-glow::before { top: -190px; left: -70px; background: radial-gradient(circle, #8b5cf6 0%, rgba(139,92,246,0) 68%); animation: dshmAurora 9s ease-in-out infinite; }
-      .dshm-dash-hero-glow::after { right: -90px; bottom: -230px; background: radial-gradient(circle, #06b6d4 0%, rgba(6,182,212,0) 68%); animation: dshmAurora 11s ease-in-out -3s infinite reverse; }
-      .dshm-dash-hero-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
-      .dshm-dash-kicker { display: inline-flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: rgba(224,231,255,.72); }
-      .dshm-dash-live { width: 8px; height: 8px; border-radius: 999px; background: #34d399; box-shadow: 0 0 0 4px rgba(52,211,153,.16), 0 0 16px rgba(52,211,153,.9); animation: dshmPulse 2.2s ease-in-out infinite; }
-      .dshm-dash-title { margin: 8px 0 4px; font-size: 24px; line-height: 1.2; font-weight: 750; letter-spacing: -.01em; background: linear-gradient(110deg, #f5f3ff 5%, #c4b5fd 38%, #67e8f9 72%, #6ee7b7 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
-      .dshm-dash-sub { margin: 0; max-width: 680px; font-size: 13px; line-height: 1.6; color: rgba(226,232,240,.72); }
-      .dshm-dash-refresh { display: inline-flex; align-items: center; gap: 7px; padding: 8px 13px; border-radius: 999px; border: 1px solid rgba(165,180,252,.45); background: rgba(129,140,248,.16); color: #eef2ff; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; }
-      .dshm-dash-refresh:hover:not(:disabled) { transform: translateY(-1px); border-color: rgba(103,232,249,.7); box-shadow: 0 8px 24px rgba(56,189,248,.18); }
-      .dshm-dash-refresh:disabled { opacity: .62; cursor: progress; }
-      .dshm-dash-refresh:focus-visible { outline: 2px solid rgba(103,232,249,.75); outline-offset: 2px; }
-      .dshm-dash-refresh-icon { display: inline-block; font-size: 14px; line-height: 1; }
-      .dshm-dash-refresh.is-loading .dshm-dash-refresh-icon { animation: dshmSpin .8s linear infinite; }
-      .dshm-dash-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 18px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(148,163,184,.26); background: rgba(15,23,42,.28); }
-      .dshm-dash-workspace-label { font-size: 12px; font-weight: 650; color: rgba(226,232,240,.82); white-space: nowrap; }
-      .dshm-dash-workspace-picker { flex: 1 1 260px; width: auto; max-width: 100%; }
-      .dshm-dash-workspace-picker .dshm-wsp-input { padding: 8px 32px 8px 11px; border-radius: 10px; border: 1px solid rgba(148,163,184,.42); background: #101a2e; color: #e2e8f0; font-size: 13px; }
-      .dshm-dash-workspace-picker .dshm-wsp-input:focus { border-color: rgba(103,232,249,.8); box-shadow: 0 0 0 3px rgba(34,211,238,.13); }
-      .dshm-dash-workspace-picker .dshm-wsp-toggle { color: #cbd5e1; }
-      .dshm-dash-workspace-picker .dshm-wsp-list { background: #101a2e; border-color: rgba(148,163,184,.5); color: #e2e8f0; box-shadow: 0 18px 40px rgba(0,0,0,.45); }
-      .dshm-dash-workspace-picker .dshm-wsp-option:hover, .dshm-dash-workspace-picker .dshm-wsp-option.is-active { background: rgba(34,211,238,.14); }
-      .dshm-dash-workspace-picker .dshm-wsp-option.is-selected .dshm-wsp-option-title { color: #67e8f9; }
-      .dshm-dash-workspace-picker .dshm-wsp-option-path { color: rgba(148,163,184,.85); }
-      .dshm-dash-workspace-picker .dshm-wsp-empty { color: rgba(203,213,225,.75); }
-      .dshm-dash-meta { margin-left: auto; font-size: 11.5px; line-height: 1.55; color: rgba(203,213,225,.70); text-align: right; }
-      .dshm-dash-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
-      .dshm-dash-stat { position: relative; overflow: hidden; border-radius: 13px; padding: 13px 14px; border: 1px solid rgba(148,163,184,.22); background: linear-gradient(145deg, rgba(99,102,241,.16), rgba(15,23,42,.30)); animation: dshmRise .5s ease-out both; transition: transform .2s ease, border-color .2s ease; }
-      .dshm-dash-stat:nth-child(2) { animation-delay: .05s; }
-      .dshm-dash-stat:nth-child(3) { animation-delay: .1s; }
-      .dshm-dash-stat:nth-child(4) { animation-delay: .15s; }
-      .dshm-dash-stat:hover { transform: translateY(-2px); border-color: rgba(165,180,252,.5); }
-      .dshm-dash-stat::after { content: ''; position: absolute; right: -22px; top: -26px; width: 86px; height: 86px; border-radius: 999px; background: radial-gradient(circle, var(--dshm-accent, #7c8cff), transparent 68%); opacity: .32; pointer-events: none; }
-      .dshm-dash-stat--violet { --dshm-accent: #8b5cf6; }
-      .dshm-dash-stat--cyan { --dshm-accent: #22d3ee; }
-      .dshm-dash-stat--emerald { --dshm-accent: #34d399; }
-      .dshm-dash-stat--amber { --dshm-accent: #fbbf24; }
-      .dshm-dash-stat-value { position: relative; z-index: 1; font-size: 24px; line-height: 1.15; font-weight: 760; color: #f8fafc; }
-      .dshm-dash-stat-label { position: relative; z-index: 1; margin-top: 4px; font-size: 11.5px; color: rgba(203,213,225,.72); }
-      .dshm-dash-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(280px, .8fr); gap: 14px; margin-top: 14px; align-items: start; }
-      @media (max-width: 860px) { .dshm-dash-grid { grid-template-columns: 1fr; } .dshm-dash-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-      .dshm-dash-panel { border-radius: 16px; border: 1px solid rgba(148,163,184,.24); background: linear-gradient(160deg, rgba(30,41,59,.52), rgba(2,6,23,.42)); box-shadow: 0 12px 34px rgba(0,0,0,.16), inset 0 1px 0 rgba(255,255,255,.05); padding: 16px; animation: dshmRise .55s ease-out both; }
-      .dshm-dash-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
-      .dshm-dash-panel-title { margin: 0; font-size: 14px; font-weight: 680; color: #eef2ff; }
-      .dshm-dash-project { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
-      .dshm-dash-project-name { font-size: 15px; font-weight: 700; color: #f1f5f9; }
-      .dshm-dash-project-path { width: 100%; font-size: 11.5px; color: rgba(148,163,184,.8); overflow-wrap: anywhere; }
-      .dshm-dash-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: 11px; line-height: 1.6; border: 1px solid rgba(148,163,184,.3); background: rgba(148,163,184,.1); color: rgba(226,232,240,.85); white-space: nowrap; }
-      .dshm-dash-chip--pinned { border-color: rgba(251,191,36,.45); background: rgba(251,191,36,.12); color: #fde68a; }
-      .dshm-dash-chip--small { font-size: 10px; padding: 0 6px; }
-      .dshm-dash-chart-wrap { position: relative; margin-top: 6px; }
-      .dshm-dash-chart { display: block; width: 100%; height: auto; overflow: visible; cursor: crosshair; margin-top: 4px; border-radius: 12px; background: radial-gradient(circle at 18% 8%, rgba(99,102,241,.12), transparent 46%), linear-gradient(180deg, rgba(15,23,42,.18), rgba(2,6,23,.6)); user-select: none; -webkit-user-select: none; outline: none; }
-      .dshm-dash-chart:focus-visible { outline: 2px solid rgba(103,232,249,.72); outline-offset: 2px; }
-      .dshm-dash-curve-line { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
-      .dshm-dash-curve-line.anim { stroke-dasharray: 1400; stroke-dashoffset: 0; animation: dshmDraw 1.8s cubic-bezier(.2,.8,.2,1) both; }
-      .dshm-dash-dot { transition: filter .18s ease; }
-      .dshm-dash-dot.anim { animation: dshmFloat 4.5s ease-in-out infinite; }
-      .dshm-dash-cluster { cursor: pointer; }
-      .dshm-dash-cluster.is-hover .dshm-dash-dot { filter: brightness(1.2) drop-shadow(0 0 7px var(--dshm-accent, #7c8cff)); }
-      .dshm-dash-cluster.is-selected .dshm-dash-dot { filter: brightness(1.25) drop-shadow(0 0 9px var(--dshm-accent, #7c8cff)); }
-      .dshm-dash-cluster-badge rect { fill: rgba(10,15,32,.94); stroke: rgba(165,180,252,.6); }
-      .dshm-dash-cluster-badge text { font-size: 10px; font-weight: 700; fill: #e0e7ff; text-anchor: middle; font-family: inherit; }
-      .dshm-dash-cluster.is-hover .dshm-dash-cluster-badge rect, .dshm-dash-cluster.is-selected .dshm-dash-cluster-badge rect { stroke: rgba(103,232,249,.9); }
-      .dshm-dash-hover-line { stroke: rgba(165,180,252,.55); stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
-      .dshm-dash-hover-dot { pointer-events: none; filter: drop-shadow(0 0 6px rgba(103,232,249,.9)); }
-      .dshm-dash-hover-ring { fill: none; stroke: rgba(103,232,249,.85); stroke-width: 2; pointer-events: none; }
-      .dshm-dash-sel-ring { fill: none; stroke: rgba(165,180,252,.95); stroke-width: 2.4; pointer-events: none; filter: drop-shadow(0 0 6px rgba(129,140,248,.9)); }
-      .dshm-dash-tip { position: absolute; z-index: 4; pointer-events: none; min-width: 128px; max-width: 300px; padding: 9px 11px; border-radius: 11px; border: 1px solid rgba(165,180,252,.5); background: rgba(10,15,32,.95); box-shadow: 0 12px 32px rgba(0,0,0,.42); color: #eef2ff; font-size: 11.5px; line-height: 1.55; }
-      .dshm-dash-tip--rich { min-width: 200px; padding: 10px 12px; }
-      .dshm-dash-tip-title { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: #f8fafc; }
-      .dshm-dash-tip-title-dot { width: 6px; height: 6px; border-radius: 999px; background: #67e8f9; box-shadow: 0 0 8px rgba(103,232,249,.9); flex: 0 0 auto; }
-      .dshm-dash-tip-title--small { margin-top: 8px; font-size: 11px; font-weight: 600; color: rgba(203,213,225,.75); }
-      .dshm-dash-tip-row { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 11.5px; }
-      .dshm-dash-tip-row-dot { width: 6px; height: 6px; border-radius: 999px; flex: 0 0 auto; box-shadow: 0 0 6px currentColor; }
-      .dshm-dash-tip-row-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e2e8f0; }
-      .dshm-dash-tip-row-val { flex: 0 0 auto; font-weight: 700; color: #f8fafc; }
-      .dshm-dash-tip-more { margin-top: 5px; font-size: 11px; color: rgba(148,163,184,.85); }
-      .dshm-dash-tip-tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 6px 0 7px; }
-      .dshm-dash-tip-foot { margin-top: 7px; padding-top: 6px; border-top: 1px solid rgba(148,163,184,.18); font-size: 10.5px; color: rgba(148,163,184,.8); }
-      .dshm-dash-tip-line { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; }
-      .dshm-dash-tip-line + .dshm-dash-tip-line { margin-top: 2px; }
-      .dshm-dash-tip-label { color: rgba(148,163,184,.82); }
-      .dshm-dash-tip-value { color: #e2e8f0; font-weight: 600; }
-      .dshm-dash-tip-time { color: #a5b4fc; font-weight: 600; }
-      .dshm-dash-tip-weight { color: #67e8f9; font-weight: 700; }
-      .dshm-dash-arrow { position: absolute; width: 0; height: 0; border: 5px solid transparent; pointer-events: none; }
-      .dshm-dash-arrow--up { border-bottom-color: rgba(165,180,252,.5); }
-      .dshm-dash-arrow--down { border-top-color: rgba(165,180,252,.5); }
-      .dshm-dash-note { margin: 8px 0 0; font-size: 11.5px; line-height: 1.55; color: rgba(148,163,184,.86); }
-      .dshm-dash-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 10px; font-size: 11.5px; color: rgba(203,213,225,.8); }
-      .dshm-dash-legend-item { display: inline-flex; align-items: center; gap: 6px; }
-      .dshm-dash-legend-dot { width: 8px; height: 8px; border-radius: 999px; box-shadow: 0 0 8px currentColor; }
-      .dshm-dash-selbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding: 8px 10px; border-radius: 11px; border: 1px solid rgba(129,140,248,.55); background: rgba(129,140,248,.14); font-size: 12px; color: #e0e7ff; }
-      .dshm-dash-selbar-text { display: inline-flex; align-items: center; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
-      .dshm-dash-selbar-dot { width: 7px; height: 7px; border-radius: 999px; background: #a5b4fc; box-shadow: 0 0 8px rgba(165,180,252,.9); flex: 0 0 auto; }
-      .dshm-dash-selbar-cancel { padding: 3px 10px; border-radius: 999px; border: 1px solid rgba(165,180,252,.55); background: rgba(15,23,42,.35); color: #e0e7ff; font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; }
-      .dshm-dash-selbar-cancel:hover { border-color: rgba(103,232,249,.75); color: #fff; }
-      .dshm-dash-selbar-cancel:focus-visible { outline: 2px solid rgba(103,232,249,.75); outline-offset: 2px; }
-      .dshm-dash-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
-      .dshm-dash-list-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; }
-      .dshm-dash-list-count { font-size: 11.5px; color: rgba(203,213,225,.75); }
-      .dshm-dash-list-count strong { color: #f1f5f9; font-weight: 700; }
-      .dshm-dash-search-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-      .dshm-dash-search { position: relative; flex: 1 1 160px; min-width: 0; }
-      .dshm-dash-search-icon { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); font-size: 12px; opacity: .55; pointer-events: none; }
-      .dshm-dash-search-input { width: 100%; padding: 7px 10px 7px 27px; border-radius: 9px; border: 1px solid rgba(148,163,184,.38); background: rgba(15,23,42,.42); color: #e2e8f0; font: inherit; font-size: 12.5px; outline: none; box-sizing: border-box; transition: border-color .18s ease, box-shadow .18s ease; }
-      .dshm-dash-search-input::placeholder { color: rgba(148,163,184,.65); }
-      .dshm-dash-search-input:focus { border-color: rgba(103,232,249,.75); box-shadow: 0 0 0 3px rgba(34,211,238,.12); }
-      .dshm-dash-sort { width: auto; flex: 0 1 auto; max-width: 100%; }
-      .dshm-dash-sort .dshm-wsp-input { padding: 7px 32px 7px 10px; border-radius: 9px; border: 1px solid rgba(148,163,184,.38); background: #0f172a; color: #e2e8f0; font-size: 12.5px; }
-      .dshm-dash-sort .dshm-wsp-input:focus { border-color: rgba(103,232,249,.75); box-shadow: 0 0 0 3px rgba(34,211,238,.12); }
-      .dshm-dash-sort .dshm-wsp-toggle { color: #cbd5e1; }
-      .dshm-dash-sort .dshm-wsp-list { background: #0f172a; border-color: rgba(148,163,184,.45); color: #e2e8f0; }
-      .dshm-dash-sort .dshm-wsp-option:hover, .dshm-dash-sort .dshm-wsp-option.is-active { background: rgba(34,211,238,.14); }
-      .dshm-dash-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-      .dshm-dash-chipbtn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 999px; border: 1px solid rgba(148,163,184,.3); background: rgba(148,163,184,.07); color: rgba(203,213,225,.82); font: inherit; font-size: 11.5px; line-height: 1.5; cursor: pointer; transition: border-color .18s ease, background .18s ease, color .18s ease; }
-      .dshm-dash-chipbtn:hover { border-color: rgba(165,180,252,.55); color: #f8fafc; }
-      .dshm-dash-chipbtn:focus-visible { outline: 2px solid rgba(103,232,249,.75); outline-offset: 1px; }
-      .dshm-dash-chipbtn.is-active { border-color: rgba(103,232,249,.6); background: rgba(34,211,238,.16); color: #f0fdff; }
-      .dshm-dash-chipbtn--pinned { margin-left: 2px; }
-      .dshm-dash-chipbtn--pinned.is-active { border-color: rgba(251,191,36,.65); background: rgba(251,191,36,.16); color: #fef3c7; }
-      .dshm-dash-filter-info { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 8px; font-size: 11.5px; color: rgba(203,213,225,.72); }
-      .dshm-dash-linkbtn { padding: 0; border: none; background: transparent; color: #67e8f9; font: inherit; font-size: 11.5px; cursor: pointer; }
-      .dshm-dash-linkbtn:hover { text-decoration: underline; }
-      .dshm-dash-linkbtn:focus-visible { outline: 2px solid rgba(103,232,249,.75); outline-offset: 2px; border-radius: 4px; }
-      .dshm-dash-memory-list { max-height: min(62vh, 560px); overflow-y: auto; padding-right: 4px; scrollbar-width: thin; scrollbar-color: rgba(148,163,184,.35) transparent; }
-      .dshm-dash-memory { position: relative; overflow: hidden; margin-top: 8px; padding: 11px 12px 10px 15px; border-radius: 12px; border: 1px solid rgba(148,163,184,.2); background: linear-gradient(120deg, rgba(30,41,59,.46), rgba(15,23,42,.34)); transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease, background .2s ease; animation: dshmRise .45s ease-out both; cursor: pointer; outline: none; }
-      .dshm-dash-memory::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--dshm-accent, #7c8cff); box-shadow: 0 0 16px var(--dshm-accent, #7c8cff); }
-      .dshm-dash-memory:hover, .dshm-dash-memory.is-hover { transform: translateX(2px); border-color: rgba(165,180,252,.48); box-shadow: 0 8px 22px rgba(15,23,42,.24); }
-      .dshm-dash-memory:focus-visible { outline: 2px solid rgba(103,232,249,.75); outline-offset: 1px; }
-      .dshm-dash-memory.is-selected { border-color: rgba(103,232,249,.75); background: linear-gradient(120deg, rgba(56,189,248,.16), rgba(30,41,59,.44)); box-shadow: 0 0 0 1px rgba(103,232,249,.25), 0 10px 26px rgba(8,47,73,.34); }
-      .dshm-dash-memory-title-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-      .dshm-dash-memory-title { flex: 1 1 auto; min-width: 0; font-size: 13.5px; font-weight: 660; color: #f1f5f9; overflow-wrap: anywhere; }
-      .dshm-dash-memory-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; font-size: 11.5px; color: rgba(148,163,184,.86); }
-      .dshm-dash-meter { position: relative; height: 8px; margin-top: 8px; border-radius: 999px; background: rgba(71,85,105,.45); overflow: hidden; }
-      .dshm-dash-meter-fill { position: relative; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--dshm-accent, #7c8cff), #67e8f9); box-shadow: 0 0 12px var(--dshm-accent, #7c8cff); transition: width .6s ease; overflow: hidden; }
-      .dshm-dash-meter-fill::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 20%, rgba(255,255,255,.32) 50%, transparent 80%); background-size: 200% 100%; animation: dshmShimmer 2.6s linear infinite; }
-      .dshm-dash-weight { font-weight: 700; color: #f8fafc; }
-      .dshm-dash-empty-list { margin-top: 8px; padding: 22px 14px; text-align: center; border-radius: 12px; border: 1px dashed rgba(148,163,184,.3); color: rgba(203,213,225,.72); font-size: 12px; }
-      .dshm-dash-empty { margin-top: 14px; padding: 28px 18px; text-align: center; border-radius: 16px; border: 1px dashed rgba(148,163,184,.35); background: rgba(30,41,59,.24); color: rgba(203,213,225,.78); font-size: 13px; }
-      .dshm-dash-empty-icon { display: block; margin-bottom: 8px; font-size: 26px; opacity: .8; }
-      .dshm-dash-loading { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 14px; padding: 26px 18px; border-radius: 16px; border: 1px dashed rgba(148,163,184,.35); background: rgba(30,41,59,.24); color: rgba(203,213,225,.78); font-size: 13px; }
-      .dshm-dash-loading-spinner { display: inline-block; width: 14px; height: 14px; border-radius: 999px; border: 2px solid rgba(148,163,184,.35); border-top-color: #67e8f9; animation: dshmSpin .8s linear infinite; }
-      .dshm-dash-error { margin-top: 14px; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(248,113,113,.4); background: rgba(127,29,29,.25); color: #fecaca; font-size: 12.5px; line-height: 1.55; }
-      @media (max-width: 560px) {
-        .dshm-dash-hero { padding: 18px 14px 14px; border-radius: 15px; }
-        .dshm-dash-panel { padding: 13px; border-radius: 14px; }
-        .dshm-dash-toolbar { padding: 9px 10px; gap: 8px; }
-        .dshm-dash-meta { margin-left: 0; text-align: left; width: 100%; }
-        .dshm-dash-memory-list { max-height: none; overflow-y: visible; padding-right: 0; }
+      .dshm-dash { position: relative; margin-top: 16px; isolation: isolate; overflow: hidden; border-radius: 26px; padding: 18px 18px 22px; color: #eef2ff; font-family: "Segoe UI","Microsoft YaHei","PingFang SC",system-ui,-apple-system,sans-serif; font-size: 14px; line-height: 1.5; font-variant-numeric: tabular-nums; background: radial-gradient(900px 520px at 12% 0%, rgba(76,29,149,.5), transparent 62%), radial-gradient(760px 520px at 92% 8%, rgba(8,145,178,.34), transparent 60%), radial-gradient(700px 600px at 70% 100%, rgba(49,46,129,.38), transparent 62%), #05060f; box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 24px 70px rgba(0,0,0,.35); }
+      .dshm-dash { --ink: #eef2ff; --muted: rgba(203,213,235,.72); --muted-2: rgba(148,163,184,.86); --glass-rim: rgba(184,200,255,.22); --glass-rim-hover: rgba(196,210,255,.42); --ease: cubic-bezier(.22,.8,.22,1); }
+      .dshm-dash, .dshm-dash *, .dshm-dash *::before, .dshm-dash *::after { box-sizing: border-box; }
+      .dshm-dash::before { content: ""; position: absolute; inset: -10%; z-index: 0; pointer-events: none; background: radial-gradient(closest-side at 18% 28%, rgba(99,102,241,.42), transparent 70%), radial-gradient(closest-side at 82% 22%, rgba(34,211,238,.26), transparent 70%), radial-gradient(closest-side at 55% 92%, rgba(139,92,246,.34), transparent 70%); opacity: .55; animation: dshmNebula 26s ease-in-out infinite alternate; }
+      .dshm-dash::after { content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none; opacity: .5; background-image: radial-gradient(1.2px 1.2px at 12% 18%, rgba(255,255,255,.8), transparent 100%), radial-gradient(1px 1px at 36% 62%, rgba(255,255,255,.7), transparent 100%), radial-gradient(1.4px 1.4px at 58% 24%, rgba(199,210,254,.8), transparent 100%), radial-gradient(1px 1px at 76% 74%, rgba(255,255,255,.65), transparent 100%), radial-gradient(1.2px 1.2px at 90% 40%, rgba(165,243,252,.8), transparent 100%), radial-gradient(1px 1px at 24% 86%, rgba(255,255,255,.6), transparent 100%); background-size: 520px 520px; background-repeat: repeat; }
+      .dshm-dash > * { position: relative; z-index: 1; }
+      .dshm-dash button { position: relative; overflow: hidden; }
+      .dshm-dash select option { background: #0b1226; color: #e2e8f0; }
+      .dshm-dash input[type="checkbox"] { accent-color: #22d3ee; }
+      .dshm-dash .topo-node.is-hover .topo-dot { transform: scale(1.45); filter: drop-shadow(0 0 8px var(--c, #a5b4fc)) brightness(1.15); }
+      .dshm-dash .topo-node.is-hover .topo-halo { transform: scale(1.5); }
+      .dshm-dash .dshm-dash-memory.is-hover { transform: translateY(-2px); border-color: rgba(196,210,255,.42); box-shadow: 0 12px 30px rgba(2,4,16,.45), 0 0 24px rgba(124,140,255,.16); }
+      .dshm-dash .dshm-glass {
+        position: relative;
+        border: 1px solid var(--glass-rim);
+        border-radius: 18px;
+        background:
+          linear-gradient(155deg, rgba(255, 255, 255, .085), rgba(255, 255, 255, .02) 34%, rgba(255, 255, 255, 0) 62%),
+          linear-gradient(160deg, rgba(32, 42, 90, .82), rgba(9, 13, 32, .80));
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .20), inset 0 0 0 .5px rgba(255, 255, 255, .04), 0 18px 48px rgba(2, 4, 16, .55);
+        transition: transform .28s var(--ease), border-color .28s var(--ease), box-shadow .28s var(--ease);
       }
-      @media (prefers-reduced-motion: reduce) { .dshm-dash, .dshm-dash * { animation: none !important; transition: none !important; } }
+      .dshm-dash .dshm-glass:hover {
+        border-color: var(--glass-rim-hover);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 22px 56px rgba(2, 4, 16, .6), 0 0 32px rgba(124, 140, 255, .18);
+      }
+      .dshm-dash .dshm-lift:hover { transform: translateY(-3px); }
+      .dshm-dash .dshm-btn {
+        padding: 7px 12px; color: inherit; background: rgba(129, 140, 248, .16);
+        border: 1px solid rgba(165, 180, 252, .42); border-radius: 10px;
+        font-size: 12.5px; cursor: pointer; white-space: nowrap;
+        transition: transform .2s var(--ease), border-color .2s ease, background .2s ease, box-shadow .2s ease;
+      }
+      .dshm-dash .dshm-btn:hover { border-color: rgba(103, 232, 249, .7); box-shadow: 0 0 18px rgba(56, 189, 248, .22); transform: translateY(-1px); }
+      .dshm-dash .dshm-btn:active { transform: scale(.97); box-shadow: inset 2px 2px 6px rgba(0, 0, 0, .45), inset -2px -2px 6px rgba(255, 255, 255, .08); }
+      .dshm-dash .dshm-btn.is-active { border-color: rgba(103, 232, 249, .6); background: rgba(34, 211, 238, .14); color: #ecfeff; }
+      .dshm-dash .dshm-btn:focus-visible { outline: 2px solid rgba(103, 232, 249, .75); outline-offset: 2px; }
+      .dshm-dash .dshm-dash-hero { padding: 22px 22px 18px; overflow: hidden; isolation: isolate; z-index: 1; animation: dshmRise .45s var(--ease) both; }
+      .dshm-dash .dshm-dash-hero-glow { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; }
+      .dshm-dash .dshm-dash-hero-glow::before, .dshm-dash .dshm-dash-hero-glow::after { content: ''; position: absolute; width: 340px; height: 340px; border-radius: 999px; pointer-events: none; opacity: .6; }
+      .dshm-dash .dshm-dash-hero-glow::before { top: -210px; left: -80px; background: radial-gradient(circle, rgba(139, 92, 246, .9) 0%, rgba(139, 92, 246, 0) 68%); animation: dshmAurora 10s ease-in-out infinite; }
+      .dshm-dash .dshm-dash-hero-glow::after { right: -100px; bottom: -250px; background: radial-gradient(circle, rgba(6, 182, 212, .85) 0%, rgba(6, 182, 212, 0) 68%); animation: dshmAurora 12s ease-in-out -4s infinite reverse; }
+      .dshm-dash .dshm-dash-hero-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+      .dshm-dash .dshm-dash-kicker { display: inline-flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: rgba(224, 231, 255, .76); }
+      .dshm-dash .dshm-dash-live { width: 8px; height: 8px; border-radius: 999px; background: #34d399; box-shadow: 0 0 0 4px rgba(52, 211, 153, .16), 0 0 16px rgba(52, 211, 153, .9); animation: dshmPulse 2.2s ease-in-out infinite; }
+      .dshm-dash .dshm-dash-title { margin: 8px 0 4px; font-size: 24px; line-height: 1.2; font-weight: 750; letter-spacing: -.01em; background: linear-gradient(110deg, #f5f3ff 5%, #c4b5fd 38%, #67e8f9 72%, #6ee7b7 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+      .dshm-dash .dshm-dash-sub { margin: 0; max-width: 700px; font-size: 13px; line-height: 1.6; color: rgba(226, 232, 240, .76); }
+      .dshm-dash .dshm-dash-refresh { display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: 999px; border: 1px solid rgba(165, 180, 252, .45); background: rgba(129, 140, 248, .18); color: #eef2ff; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: transform .2s var(--ease), box-shadow .2s ease, border-color .2s ease; }
+      .dshm-dash .dshm-dash-refresh:hover:not(:disabled) { transform: translateY(-1px); border-color: rgba(103, 232, 249, .7); box-shadow: 0 8px 24px rgba(56, 189, 248, .22), 0 0 22px rgba(56, 189, 248, .25); }
+      .dshm-dash .dshm-dash-refresh:active:not(:disabled) { transform: scale(.96); box-shadow: inset 2px 2px 6px rgba(0, 0, 0, .45), inset -2px -2px 6px rgba(255, 255, 255, .08); }
+      .dshm-dash .dshm-dash-refresh:focus-visible { outline: 2px solid rgba(103, 232, 249, .75); outline-offset: 2px; }
+      .dshm-dash .dshm-dash-refresh-icon { display: inline-block; font-size: 14px; line-height: 1; }
+      .dshm-dash .dshm-dash-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 18px; padding: 10px 12px; border-radius: 14px; border: 1px solid rgba(184, 200, 255, .16); background: rgba(255, 255, 255, .045); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08); }
+      .dshm-dash .dshm-dash-workspace-label { font-size: 12px; font-weight: 650; color: rgba(226, 232, 240, .84); white-space: nowrap; }
+      .dshm-dash .dshm-dash-select { flex: 1 1 220px; width: auto; max-width: 100%; padding: 8px 11px; border-radius: 11px; border: 1px solid rgba(184, 200, 255, .3); background: rgba(8, 13, 32, .66); color: #e2e8f0; font-size: 13px; outline: none; transition: border-color .2s ease, box-shadow .2s ease; }
+      .dshm-dash .dshm-dash-select:focus { border-color: rgba(103, 232, 249, .8); box-shadow: 0 0 0 3px rgba(34, 211, 238, .13); }
+      .dshm-dash .dshm-dash-meta { margin-left: auto; font-size: 11.5px; line-height: 1.55; color: rgba(203, 213, 225, .72); text-align: right; }
+      .dshm-dash .dshm-dash-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+      .dshm-dash .dshm-dash-stat { position: relative; overflow: hidden; border-radius: 16px; padding: 14px 16px; animation: dshmRise .5s var(--ease) both; }
+      .dshm-dash .dshm-dash-stat:nth-child(2) { animation-delay: .05s; }
+      .dshm-dash .dshm-dash-stat:nth-child(3) { animation-delay: .1s; }
+      .dshm-dash .dshm-dash-stat:nth-child(4) { animation-delay: .15s; }
+      .dshm-dash .dshm-dash-stat::before { content: ''; position: absolute; right: -26px; top: -30px; width: 100px; height: 100px; border-radius: 999px; background: radial-gradient(circle, var(--dshm-accent, #7c8cff), transparent 68%); opacity: .34; pointer-events: none; }
+      .dshm-dash .dshm-dash-stat--violet { --dshm-accent: #8b5cf6; }
+      .dshm-dash .dshm-dash-stat--cyan { --dshm-accent: #22d3ee; }
+      .dshm-dash .dshm-dash-stat--emerald { --dshm-accent: #34d399; }
+      .dshm-dash .dshm-dash-stat--amber { --dshm-accent: #fbbf24; }
+      .dshm-dash .dshm-dash-stat-value { position: relative; z-index: 1; font-size: 25px; line-height: 1.15; font-weight: 760; color: #f8fafc; }
+      .dshm-dash .dshm-dash-stat-label { position: relative; z-index: 1; margin-top: 4px; font-size: 11.5px; color: rgba(203, 213, 225, .74); }
+      .dshm-dash .dshm-ws-pick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
+      .dshm-dash .dshm-ws-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 18px 18px 16px; border-radius: 20px; color: inherit; font: inherit; cursor: pointer; animation: dshmRise .5s var(--ease) both; }
+      .dshm-dash .dshm-ws-card:nth-child(2) { animation-delay: .07s; }
+      .dshm-dash .dshm-ws-card:active { transform: scale(.985); box-shadow: inset 2px 2px 8px rgba(0, 0, 0, .45), inset -2px -2px 8px rgba(255, 255, 255, .06); }
+      .dshm-dash .dshm-ws-card:focus-visible { outline: 2px solid rgba(103, 232, 249, .75); outline-offset: 2px; }
+      .dshm-dash .dshm-ws-icon { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; background: radial-gradient(circle at 34% 30%, rgba(224, 231, 255, .96), rgba(129, 140, 248, .72) 42%, rgba(49, 46, 129, .92) 100%); box-shadow: 0 0 24px rgba(124, 140, 255, .55), inset 0 0 8px rgba(255, 255, 255, .3); color: #0b1030; font-size: 18px; margin-bottom: 8px; }
+      .dshm-dash .dshm-ws-name { font-size: 17px; font-weight: 740; color: #f8fafc; letter-spacing: .01em; }
+      .dshm-dash .dshm-ws-path { font-size: 11.5px; color: rgba(148, 163, 184, .86); overflow-wrap: anywhere; }
+      .dshm-dash .dshm-ws-desc { margin-top: 6px; font-size: 12.5px; color: rgba(226, 232, 240, .78); line-height: 1.55; }
+      .dshm-dash .dshm-ws-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+      .dshm-dash .dshm-ws-go { margin-top: 12px; font-size: 12.5px; font-weight: 700; color: #a5f3fc; letter-spacing: .01em; }
+      .dshm-dash .dshm-ws-card:hover .dshm-ws-go { color: #ecfeff; text-shadow: 0 0 12px rgba(103, 232, 249, .7); }
+      .dshm-dash .dshm-ws-hint { margin-top: 12px; }
+      .dshm-dash .dshm-dash-grid { display: grid; grid-template-columns: minmax(0, 1.28fr) minmax(300px, .72fr); gap: 14px; margin-top: 14px; align-items: stretch; }
+      .dshm-dash .dshm-dash-panel { border-radius: 20px; padding: 16px 18px 18px; animation: dshmRise .55s var(--ease) both; }
+      .dshm-dash .dshm-dash-detail { animation-delay: .06s; min-height: 320px; display: flex; flex-direction: column; }
+      .dshm-dash .dshm-dash-list-panel { margin-top: 14px; animation-delay: .1s; }
+      .dshm-dash .dshm-dash-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+      .dshm-dash .dshm-dash-panel-title { margin: 0; font-size: 14px; font-weight: 680; color: #eef2ff; letter-spacing: .01em; }
+      .dshm-dash .dshm-dash-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 11px; line-height: 1.6; border: 1px solid rgba(184, 200, 255, .26); background: rgba(255, 255, 255, .06); color: rgba(226, 232, 240, .88); white-space: nowrap; }
+      .dshm-dash .dshm-dash-chip--pinned { border-color: rgba(251, 191, 36, .5); background: rgba(251, 191, 36, .14); color: #fde68a; }
+      .dshm-dash .dshm-dash-chip--archived { border-color: rgba(148, 163, 184, .35); background: rgba(148, 163, 184, .08); color: rgba(203, 213, 225, .8); }
+      .dshm-dash .dshm-dash-chip--small { font-size: 10px; padding: 0 6px; }
+      .dshm-dash .dshm-dash-chip--session { border-color: rgba(184, 200, 255, .18); background: rgba(255, 255, 255, .04); color: rgba(226, 232, 240, .82); }
+      .dshm-dash .dshm-dash-session-dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; box-shadow: 0 0 6px currentColor; }
+      .dshm-dash .dshm-topo-wrap { position: relative; margin-top: 6px; border-radius: 16px; border: 1px solid rgba(160, 175, 255, .16); overflow: hidden;
+        background:
+          radial-gradient(circle at 50% 48%, rgba(76, 64, 170, .26), transparent 60%),
+          radial-gradient(circle at 16% 10%, rgba(14, 116, 144, .16), transparent 52%),
+          rgba(4, 7, 20, .42);
+        box-shadow: inset 0 0 70px rgba(60, 70, 180, .14);
+      }
+      .dshm-dash .dshm-topo-svg { display: block; width: 100%; height: auto; user-select: none; -webkit-user-select: none; }
+      .dshm-dash .topo-orbit { transform-origin: 390px 350px; animation: topoSpin 46s linear infinite; }
+      .dshm-dash .topo-arm-label { font-size: 11.5px; font-weight: 700; letter-spacing: .02em; }
+      .dshm-dash .topo-arm-sub { font-size: 9.5px; fill: rgba(203, 213, 235, .62); }
+      .dshm-dash .topo-core-name { font-size: 13px; font-weight: 760; fill: #f5f3ff; letter-spacing: .01em; }
+      .dshm-dash .topo-core-sub { font-size: 9px; fill: rgba(224, 231, 255, .82); }
+      .dshm-dash .topo-core-path { font-size: 7.6px; fill: rgba(203, 213, 235, .62); }
+      .dshm-dash .topo-node { cursor: pointer; outline: none; }
+      .dshm-dash .topo-node .topo-dot { transform-box: fill-box; transform-origin: center; transition: transform .22s var(--ease), filter .22s var(--ease); }
+      .dshm-dash .topo-node .topo-halo { transform-box: fill-box; transform-origin: center; transition: transform .22s var(--ease), opacity .22s ease; }
+      .dshm-dash .topo-node:hover .topo-dot, .dshm-dash .topo-node:focus-visible .topo-dot { transform: scale(1.45); filter: drop-shadow(0 0 8px var(--c, #a5b4fc)) brightness(1.15); }
+      .dshm-dash .topo-node:hover .topo-halo, .dshm-dash .topo-node:focus-visible .topo-halo { transform: scale(1.5); }
+      .dshm-dash .topo-node.is-selected .topo-dot { transform: scale(1.5); filter: drop-shadow(0 0 10px var(--c, #a5b4fc)) brightness(1.2); }
+      .dshm-dash .topo-node.is-selected .topo-halo { transform: scale(1.7); }
+      .dshm-dash .topo-node:active .topo-dot { transform: scale(1.2); }
+      .dshm-dash .topo-pin-ring { animation: pinGlow 2.6s ease-in-out infinite; }
+      .dshm-dash .topo-sel-ring { transform-box: fill-box; transform-origin: center; animation: topoSpin 7s linear infinite; stroke-dasharray: 4 3; }
+      .dshm-dash .topo-pulse { transform-box: fill-box; transform-origin: center; animation: topoPing 1.1s var(--ease) 1 forwards; }
+      .dshm-dash .topo-sel-label { font-size: 10.5px; font-weight: 700; fill: #ecfeff; paint-order: stroke; stroke: rgba(5, 8, 22, .85); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
+      .dshm-dash .dshm-topo-tip { position: absolute; z-index: 6; pointer-events: none; min-width: 176px; max-width: 250px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(165, 180, 252, .5); background: rgba(8, 12, 30, .96); box-shadow: 0 16px 40px rgba(0, 0, 0, .5), 0 0 22px rgba(124, 140, 255, .2); color: #eef2ff; font-size: 11.5px; line-height: 1.55; transform: translate(-50%, calc(-100% - 12px)); }
+      .dshm-dash .dshm-topo-tip[hidden] { display: none; }
+      .dshm-dash .dshm-topo-tip.is-below { transform: translate(-50%, 14px); }
+      .dshm-dash .dshm-tip-title { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: #f8fafc; }
+      .dshm-dash .dshm-tip-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; box-shadow: 0 0 8px currentColor; }
+      .dshm-dash .dshm-tip-tags { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 6px; }
+      .dshm-dash .dshm-tip-line { display: flex; justify-content: space-between; gap: 14px; }
+      .dshm-dash .dshm-tip-line + .dshm-tip-line { margin-top: 2px; }
+      .dshm-dash .dshm-tip-label { color: rgba(148, 163, 184, .85); }
+      .dshm-dash .dshm-tip-value { font-weight: 600; color: #e2e8f0; }
+      .dshm-dash .dshm-tip-foot { margin-top: 7px; padding-top: 6px; border-top: 1px solid rgba(148, 163, 184, .18); font-size: 10.5px; color: rgba(148, 163, 184, .85); }
+      .dshm-dash .dshm-detail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+      .dshm-dash .dshm-detail-close { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; border: 1px solid rgba(184, 200, 255, .28); background: rgba(255, 255, 255, .06); color: #e2e8f0; font-size: 15px; line-height: 1; cursor: pointer; transition: transform .2s var(--ease), border-color .2s ease, box-shadow .2s ease; }
+      .dshm-dash .dshm-detail-close:hover { border-color: rgba(103, 232, 249, .7); box-shadow: 0 0 16px rgba(56, 189, 248, .3); }
+      .dshm-dash .dshm-detail-close:active { transform: scale(.92); }
+      .dshm-dash .dshm-detail-empty { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 26px 14px; font-size: 12.5px; line-height: 1.8; color: rgba(203, 213, 235, .72); }
+      .dshm-dash .dshm-detail-empty-icon { display: block; font-size: 28px; margin-bottom: 8px; color: #c7d2fe; text-shadow: 0 0 18px rgba(124, 140, 255, .9), 0 0 40px rgba(103, 232, 249, .5); animation: dshmPulse 3.2s ease-in-out infinite; }
+      .dshm-dash .dshm-detail-empty b { color: #e0e7ff; font-weight: 680; }
+      .dshm-dash .dshm-detail-empty-hint { display: block; margin-top: 6px; font-size: 11px; color: rgba(148, 163, 184, .8); }
+      .dshm-dash .dshm-detail-inner { animation: dshmRise .35s var(--ease) both; }
+      .dshm-dash .dshm-detail-title { margin: 6px 0 0; font-size: 15px; font-weight: 700; line-height: 1.45; color: #f8fafc; overflow-wrap: anywhere; }
+      .dshm-dash .dshm-detail-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+      .dshm-dash .dshm-detail-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+      .dshm-dash .dshm-detail-stat { padding: 9px 11px; border-radius: 12px; border: 1px solid rgba(184, 200, 255, .16); background: rgba(255, 255, 255, .045); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08); }
+      .dshm-dash .dshm-detail-stat-label { font-size: 10.5px; color: rgba(203, 213, 235, .68); letter-spacing: .02em; }
+      .dshm-dash .dshm-detail-stat-value { font-size: 16px; font-weight: 720; color: #f8fafc; margin-top: 2px; overflow-wrap: anywhere; }
+      .dshm-dash .dshm-detail-chart-wrap { margin-top: 12px; border-radius: 14px; border: 1px solid rgba(184, 200, 255, .14); background: rgba(4, 7, 20, .42); padding: 6px 6px 2px; box-shadow: inset 0 0 40px rgba(60, 70, 180, .1); }
+      .dshm-dash .dshm-detail-chart { display: block; width: 100%; height: auto; }
+      .dshm-dash .dshm-detail-curve { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 6px rgba(103, 232, 249, .45)); }
+      .dshm-dash .dshm-detail-pulse { transform-box: fill-box; transform-origin: center; animation: detailPing 2.2s ease-out infinite; }
+      .dshm-dash .dshm-detail-point-label { font-size: 11.5px; font-weight: 700; fill: #e0f2fe; paint-order: stroke; stroke: rgba(5, 8, 22, .85); stroke-width: 3px; stroke-linejoin: round; }
+      .dshm-dash .dshm-detail-note { margin: 10px 0 0; font-size: 11px; line-height: 1.65; color: rgba(148, 163, 184, .9); }
+      .dshm-dash .dshm-dash-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+      .dshm-dash .dshm-dash-list-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; }
+      .dshm-dash .dshm-dash-search-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .dshm-dash .dshm-dash-search { position: relative; flex: 1 1 180px; min-width: 0; }
+      .dshm-dash .dshm-dash-search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font-size: 12px; opacity: .55; pointer-events: none; }
+      .dshm-dash .dshm-dash-search-input { width: 100%; padding: 7px 10px 7px 28px; border-radius: 10px; border: 1px solid rgba(184, 200, 255, .26); background: rgba(8, 13, 32, .56); color: #e2e8f0; font: inherit; font-size: 12.5px; outline: none; box-sizing: border-box; transition: border-color .2s ease, box-shadow .2s ease; }
+      .dshm-dash .dshm-dash-search-input::placeholder { color: rgba(148, 163, 184, .65); }
+      .dshm-dash .dshm-dash-search-input:focus { border-color: rgba(103, 232, 249, .75); box-shadow: 0 0 0 3px rgba(34, 211, 238, .12); }
+      .dshm-dash .dshm-dash-sort { flex: 0 1 auto; width: auto; max-width: 100%; padding: 7px 10px; border-radius: 10px; border: 1px solid rgba(184, 200, 255, .26); background: rgba(8, 13, 32, .7); color: #e2e8f0; font-size: 12.5px; }
+      .dshm-dash .dshm-dash-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+      .dshm-dash .dshm-dash-chipbtn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 11px; border-radius: 999px; border: 1px solid rgba(184, 200, 255, .24); background: rgba(255, 255, 255, .05); color: rgba(203, 213, 225, .84); font: inherit; font-size: 11.5px; line-height: 1.5; cursor: pointer; transition: transform .2s var(--ease), border-color .2s ease, background .2s ease, color .2s ease, box-shadow .2s ease; }
+      .dshm-dash .dshm-dash-chipbtn:hover { border-color: rgba(165, 180, 252, .6); color: #f8fafc; box-shadow: 0 0 16px rgba(124, 140, 255, .22); }
+      .dshm-dash .dshm-dash-chipbtn:active { transform: scale(.96); }
+      .dshm-dash .dshm-dash-chipbtn.is-active { border-color: rgba(103, 232, 249, .65); background: rgba(34, 211, 238, .16); color: #f0fdff; box-shadow: 0 0 16px rgba(34, 211, 238, .2); }
+      .dshm-dash .dshm-dash-chipbtn--pinned { margin-left: 2px; }
+      .dshm-dash .dshm-dash-chipbtn--pinned.is-active { border-color: rgba(251, 191, 36, .65); background: rgba(251, 191, 36, .16); color: #fef3c7; box-shadow: 0 0 16px rgba(251, 191, 36, .18); }
+      .dshm-dash .dshm-dash-filter-info { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 8px; font-size: 11.5px; color: rgba(203, 213, 225, .74); }
+      .dshm-dash .dshm-dash-linkbtn { padding: 0; border: none; background: transparent; color: #67e8f9; font: inherit; font-size: 11.5px; cursor: pointer; overflow: visible; }
+      .dshm-dash .dshm-dash-linkbtn:hover { text-decoration: underline; }
+      .dshm-dash .dshm-dash-memory-list { max-height: 380px; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; scrollbar-color: rgba(148, 163, 184, .35) transparent; }
+      .dshm-dash .dshm-dash-memory { position: relative; overflow: hidden; margin-top: 8px; padding: 11px 13px 10px 16px; border-radius: 13px; border: 1px solid rgba(184, 200, 255, .16); background: linear-gradient(120deg, rgba(255, 255, 255, .055), rgba(255, 255, 255, .015)); transition: transform .22s var(--ease), border-color .22s var(--ease), box-shadow .22s var(--ease), background .22s var(--ease); cursor: pointer; outline: none; }
+      .dshm-dash .dshm-dash-memory::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--dshm-accent, #7c8cff); box-shadow: 0 0 16px var(--dshm-accent, #7c8cff); }
+      .dshm-dash .dshm-dash-memory:hover { transform: translateY(-2px); border-color: rgba(196, 210, 255, .42); background: linear-gradient(120deg, rgba(255, 255, 255, .085), rgba(255, 255, 255, .025)); box-shadow: 0 12px 30px rgba(2, 4, 16, .45), 0 0 24px rgba(124, 140, 255, .16); }
+      .dshm-dash .dshm-dash-memory:active { transform: scale(.985); box-shadow: inset 2px 2px 8px rgba(0, 0, 0, .45), inset -2px -2px 8px rgba(255, 255, 255, .06); }
+      .dshm-dash .dshm-dash-memory:focus-visible { outline: 2px solid rgba(103, 232, 249, .75); outline-offset: 1px; }
+      .dshm-dash .dshm-dash-memory.is-selected { border-color: rgba(103, 232, 249, .7); background: linear-gradient(120deg, rgba(56, 189, 248, .16), rgba(255, 255, 255, .03)); box-shadow: 0 0 0 1px rgba(103, 232, 249, .22), 0 12px 30px rgba(8, 47, 73, .35), 0 0 26px rgba(34, 211, 238, .18); }
+      .dshm-dash .dshm-dash-memory-title-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+      .dshm-dash .dshm-dash-memory-title { flex: 1 1 auto; min-width: 0; font-size: 13.5px; font-weight: 660; color: #f1f5f9; overflow-wrap: anywhere; }
+      .dshm-dash .dshm-dash-memory-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; font-size: 11.5px; color: rgba(148, 163, 184, .88); }
+      .dshm-dash .dshm-dash-session { color: rgba(165, 180, 252, .88); }
+      .dshm-dash .dshm-dash-meter { position: relative; height: 8px; margin-top: 8px; border-radius: 999px; background: rgba(71, 85, 105, .45); overflow: hidden; }
+      .dshm-dash .dshm-dash-meter-fill { position: relative; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--dshm-accent, #7c8cff), #67e8f9); box-shadow: 0 0 12px var(--dshm-accent, #7c8cff); transition: width .6s ease; overflow: hidden; }
+      .dshm-dash .dshm-dash-meter-fill::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, .32) 50%, transparent 80%); background-size: 200% 100%; animation: dshmShimmer 2.6s linear infinite; }
+      .dshm-dash .dshm-dash-weight { font-weight: 700; color: #f8fafc; }
+      .dshm-dash .dshm-dash-empty-list { margin-top: 8px; padding: 22px 14px; text-align: center; border-radius: 12px; border: 1px dashed rgba(148, 163, 184, .3); color: rgba(203, 213, 225, .72); font-size: 12px; }
+      .dshm-dash .dshm-dash-empty-state { text-align: center; padding: 46px 18px; font-size: 13px; line-height: 1.8; color: rgba(203, 213, 235, .78); }
+      .dshm-dash .dshm-dash-empty-state .dshm-detail-empty-icon { margin: 0 auto 10px; }
+      .dshm-dash .dshm-dash-empty-state .dshm-btn { margin-top: 14px; }
+      .dshm-dash .dshm-dash-note { margin: 8px 0 0; font-size: 11.5px; line-height: 1.6; color: rgba(148, 163, 184, .88); }
+      .dshm-dash .dshm-dash-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 10px; font-size: 11.5px; color: rgba(203, 213, 225, .82); }
+      .dshm-dash .dshm-dash-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+      .dshm-dash .dshm-dash-legend-dot { width: 8px; height: 8px; border-radius: 999px; box-shadow: 0 0 8px currentColor; flex: 0 0 auto; }
+      .dshm-dash .dshm-dash-legend-dash { display: inline-block; width: 20px; height: 0; border-top: 1.5px dashed rgba(52, 211, 153, .75); }
+      .dshm-dash .dshm-dash-legend-ring { display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: radial-gradient(circle at 34% 30%, #e0e7ff, #818cf8 45%, #312e81 100%); box-shadow: 0 0 8px rgba(124, 140, 255, .8); flex: 0 0 auto; }
+      @keyframes dshmRise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+      @keyframes dshmPulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+      @keyframes dshmAurora { 0%, 100% { transform: translate3d(0, 0, 0) scale(1); } 50% { transform: translate3d(24px, 18px, 0) scale(1.12); } }
+      @keyframes dshmShimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+      @keyframes dshmNebula { from { opacity: .38; } to { opacity: .68; } }
+      @keyframes rippleGo { to { transform: scale(1); opacity: 0; } }
+      @keyframes topoSpin { to { transform: rotate(360deg); } }
+      @keyframes topoPing { from { transform: scale(.9); opacity: .9; } to { transform: scale(3); opacity: 0; } }
+      @keyframes detailPing { 0% { transform: scale(.8); opacity: .85; } 70% { transform: scale(2.6); opacity: 0; } 100% { transform: scale(2.6); opacity: 0; } }
+      @keyframes pinGlow { 0%, 100% { opacity: .85; } 50% { opacity: .35; } }
+      @media (max-width: 900px) {
+        .dshm-dash .dshm-dash-grid { grid-template-columns: 1fr; }
+        .dshm-dash .dshm-dash-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .dshm-dash .dshm-ws-pick { grid-template-columns: 1fr; }
+        .dshm-dash .dshm-dash-memory-list { max-height: none; overflow-y: visible; padding-right: 0; }
+        .dshm-dash .dshm-dash-meta { margin-left: 0; text-align: left; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .dshm-dash, .dshm-dash *, .dshm-dash *::before, .dshm-dash *::after { animation: none !important; transition: none !important; }
+      }
     `
 
     const NS = 'dsh-memory'
@@ -669,7 +773,7 @@ window.__ModuleLoader__.load({
         autoLabel: 'Automatically summarize new conversation',
         autoHint: 'Runs after each turn using the current session model. Changes apply to the next turn.',
         retentionHeading: 'Memory cycle and review',
-        retentionHint: 'Memories start decaying from the moment they are written. The selected cycle is the full forgetting horizon: weight starts at 1 and reaches 0 at the end of the cycle, when the memory is archived automatically. Reviewing a memory moves its point back along the curve by the chosen fraction of the cycle. Pinned memories are never forgotten. Archived memories are hidden from assistant tools and the automatic memory index; they stay here for you to inspect, edit, restore, export or delete.',
+        retentionHint: 'Memories start decaying from the moment they are written. The selected cycle is the full forgetting horizon: weight starts at 1 and decays along the power-law curve, keeping a 5% residual (0.05) at the end of the cycle, when the memory is archived automatically. Reviewing a memory moves its point back along the curve by the chosen fraction of the cycle. Pinned memories are never forgotten. Archived memories are hidden from assistant tools and the automatic memory index; they stay here for you to inspect, edit, restore, export or delete.',
         retentionCycleLabel: 'Memory cycle',
         retentionCycle7: '7 days',
         retentionCycle14: '14 days (default)',
@@ -813,13 +917,13 @@ window.__ModuleLoader__.load({
         dashboardOpen: 'Memory dashboard',
         dashboardBack: 'Back to settings',
         dashboardTitle: 'Memory dashboard',
-        dashboardSubtitle: 'Choose a workspace first, then inspect its active memories and forgetting curve. Each dot is one active memory; pinned memories stay at 100% weight. The dashboard is read-only and never counts as a review.',
+        dashboardSubtitle: 'Pick a workspace first, then see a topology centered on it: each session extends outward as an arm, and the newer a memory the closer it sits to the center. Click a memory to reveal its own forgetting curve on the right. The dashboard is read-only and never counts as a review.',
         dashboardWorkspaceLabel: 'Workspace',
         dashboardWorkspaceSelect: 'Select a workspace…',
         dashboardEmptyPrompt: 'Select a workspace above to view its forgetting curve and active memories.',
         dashboardSummaryArchived: 'Archived',
         dashboardNoWorkspaces: 'No DSH workspace is available yet.',
-        dashboardLive: 'Live curve',
+        dashboardLive: 'Live topology',
         dashboardHoverTime: 'Time {time}',
         dashboardHoverWeight: 'Weight {percent}%',
         dashboardLoading: 'Loading dashboard…',
@@ -833,14 +937,14 @@ window.__ModuleLoader__.load({
         dashboardNoProjects: 'No workspaces with memory data yet.',
         dashboardNoMemories: 'No active memories in this project.',
         dashboardCurveHeading: 'Forgetting curve',
-        dashboardCurveNote: 'Weight descends from 100% at write time to 0 at the end of the cycle; each colored dot marks one memory.',
+        dashboardCurveNote: 'Weight starts at 100% when written and decays along the power-law curve, keeping a 5% residual at the end of the cycle before moving to the archive.',
         dashboardCurveStart: 'write',
         dashboardCurveEnd: 'cycle end',
         dashboardListHeading: 'Active memories ({count})',
         dashboardPinned: 'Pinned · never forgotten',
         dashboardRemaining: '{remaining} left',
         dashboardWeight: 'Weight {percent}%',
-        dashboardArchivedNote: '{count} archived memories are not plotted on the curve.',
+        dashboardArchivedNote: '{count} archived memories are not shown in the topology or the curve.',
         dashboardCycleLegend: 'Cycle {days} days · review rollback {fraction}',
         dashboardVerificationLegend: 'Temporary verification cycle {seconds} seconds · review rollback {fraction}',
         workspacePickerToggle: 'Toggle workspace list',
@@ -875,7 +979,45 @@ window.__ModuleLoader__.load({
         dashboardTipPosition: 'Time coordinate {time} · Position {percent}%',
         dashboardNeverForget: 'Pinned · never forgotten',
         dashboardPinnedShort: 'Pinned',
-        dashboardCurveAria: 'Memory forgetting curve. Use Tab to focus the chart, arrow keys to move the crosshair, and Enter to select memories.',
+        dashboardCurveAria: 'Memory forgetting curve.',
+        dashboardMetaCycle: 'Cycle {days} days',
+        dashboardMetaReview: 'Review rollback {fraction} of a cycle',
+        dashboardMetaUpdated: 'Updated {time}',
+        dashboardPickerHint: 'Pick a workspace to see a topology centered on it: sessions branch outward and newer memories sit closer to the center. Click a memory to reveal its own forgetting curve.',
+        dashboardNoPath: '(no local path linked yet)',
+        dashboardWsDesc: 'DSH workspace · memory data stays on this computer',
+        dashboardDetachedDesc: 'Detached from the current workspace list · local memories stay viewable',
+        dashboardWsActive: 'Active {count}',
+        dashboardWsPinned: 'Pinned {count}',
+        dashboardWsArchived: 'Archived {count}',
+        dashboardEnterTopology: 'Open memory topology →',
+        dashboardWorkspaceEmpty: '{name} has no memories yet.',
+        dashboardEmptyWorkspaceHint: 'Memories appear here once sessions in this workspace call memory_save or finish an automatic summary.',
+        dashboardBackToWorkspaces: 'Back to workspaces',
+        dashboardTopoHeading: 'Memory topology',
+        dashboardTopoSummary: '{sessions} sessions · {count} active memories',
+        dashboardTopoAria: 'Memory topology centered on the workspace: sessions extend outward, newer memories sit closer to the center',
+        dashboardNodeAria: '{title}, weight {percent}. Click to view this memory’s forgetting curve.',
+        dashboardCoreSub: 'Workspace · {count} memories',
+        dashboardOtherSessions: 'Other sessions',
+        dashboardSessionUnknown: 'Unknown session',
+        dashboardSessionName: 'Session {id}',
+        dashboardSessionCount: '{count} memories',
+        dashboardLegendPinned: 'Pinned · never forgotten',
+        dashboardLegendCenter: 'Center: workspace',
+        dashboardTopoNote: 'The center is the workspace; each outward arm is one session, and every memory hangs on the arm of the session that wrote it. Newer memories sit closer to the center. Hover for a summary; click a node to view the forgetting curve of that single memory; click a blank area or the node again to deselect.',
+        dashboardDetailEmpty: 'Click a memory node in the topology (or a memory in the list below) to see its own forgetting curve, weight and remaining time here.',
+        dashboardDetailEmptyHint: 'No memory selected · no curve is shown.',
+        dashboardDetailClose: 'Close this memory’s curve',
+        dashboardStatWeight: 'Current weight',
+        dashboardStatRemaining: 'Remaining time',
+        dashboardStatUpdated: 'Last updated',
+        dashboardStatPosition: 'Position in cycle',
+        dashboardCurveResidual: 'residual 5%',
+        dashboardCurveAriaDetail: 'Forgetting curve of this memory, current weight {percent}',
+        dashboardCurveNoteDetail: 'Weight starts at 100% when written and decays along the power-law curve, keeping a 5% residual at the end of the cycle before moving to the archive. The highlighted dot marks where this memory currently sits (time coordinate {time}).',
+        dashboardCurveNotePinned: 'Pinned memory: its weight stays at 100% and it is never forgotten or archived.',
+        dashboardTipFoot: 'Click to view this memory’s own forgetting curve',
         retentionVerificationActive: 'Temporary verification is active: the effective forgetting cycle is {seconds} seconds (configured in the plugin profile; 0 disables it).',
         dashboardLoadFailed: 'Could not load the dashboard.',
         unitDay: 'd',
@@ -894,7 +1036,7 @@ window.__ModuleLoader__.load({
         autoLabel: '自动总结新对话',
         autoHint: '每轮对话结束后用当前会话的模型自动总结，修改在下一轮生效。',
         retentionHeading: '记忆周期与复习',
-        retentionHint: '记忆从写入那一刻开始衰减。所选周期就是完整遗忘期限：权重从 1 开始，到周期结束时降为 0，记忆会自动移入归档区。复习会把该记忆在曲线上的位置往回移动所选周期的一个比例。固定记忆永不被自动遗忘。归档记忆不会提供给助手的记忆工具，也不会进入自动记忆索引；它们仍保留在设置页中，供你查看、编辑、恢复、导出或删除。',
+        retentionHint: '记忆从写入那一刻开始衰减。所选周期就是完整遗忘期限：权重从 1 开始沿幂律曲线衰减，到周期结束时保留 5% 残值（0.05），记忆会自动移入归档区。复习会把该记忆在曲线上的位置往回移动所选周期的一个比例。固定记忆永不被自动遗忘。归档记忆不会提供给助手的记忆工具，也不会进入自动记忆索引；它们仍保留在设置页中，供你查看、编辑、恢复、导出或删除。',
         retentionCycleLabel: '记忆周期',
         retentionCycle7: '7 天',
         retentionCycle14: '14 天（默认）',
@@ -1038,13 +1180,13 @@ window.__ModuleLoader__.load({
         dashboardOpen: '记忆仪表盘',
         dashboardBack: '返回设置',
         dashboardTitle: '记忆仪表盘',
-        dashboardSubtitle: '先选择一个工作区，再查看该工作区的活跃记忆与遗忘曲线。每个点代表一条活跃记忆；固定记忆始终保持 100% 权重。仪表盘只读，不会算作复习。',
+        dashboardSubtitle: '先选择工作区，再查看以工作区为中心的记忆拓扑：不同会话的分支从中心向四周延伸，记忆越新离中心越近；点击某条记忆后，在右侧查看这条记忆自己的遗忘曲线。仪表盘只读，不会算作复习。',
         dashboardWorkspaceLabel: '工作区',
         dashboardWorkspaceSelect: '请选择工作区…',
         dashboardEmptyPrompt: '先在上方选择一个工作区，再查看它的遗忘曲线和活跃记忆。',
         dashboardSummaryArchived: '已归档',
         dashboardNoWorkspaces: '暂无可选的 DSH 工作区。',
-        dashboardLive: '实时曲线',
+        dashboardLive: '实时拓扑',
         dashboardHoverTime: '时间坐标：{time}',
         dashboardHoverWeight: '权重坐标：{percent}%',
         dashboardLoading: '正在加载仪表盘…',
@@ -1058,14 +1200,14 @@ window.__ModuleLoader__.load({
         dashboardNoProjects: '还没有包含记忆数据的工作区。',
         dashboardNoMemories: '这个项目暂无活跃记忆。',
         dashboardCurveHeading: '遗忘曲线',
-        dashboardCurveNote: '权重从写入时的 100% 随周期下降到周期结束的 0%；彩色圆点代表各条记忆。',
+        dashboardCurveNote: '权重从写入时的 100% 沿幂律曲线衰减，到周期结束时保留 5% 残值并自动归档。',
         dashboardCurveStart: '写入',
         dashboardCurveEnd: '周期结束',
         dashboardListHeading: '活跃记忆（{count}）',
         dashboardPinned: '已固定 · 永不遗忘',
         dashboardRemaining: '剩余 {remaining}',
         dashboardWeight: '权重 {percent}%',
-        dashboardArchivedNote: '已归档 {count} 条记忆，不在曲线上显示。',
+        dashboardArchivedNote: '已归档 {count} 条记忆，不在拓扑与曲线中显示。',
         dashboardCycleLegend: '周期 {days} 天 · 每次复习回拨 {fraction} 个周期',
         dashboardVerificationLegend: '临时验证周期 {seconds} 秒 · 每次复习回拨 {fraction} 个周期',
         workspacePickerToggle: '展开工作区列表',
@@ -1100,7 +1242,45 @@ window.__ModuleLoader__.load({
         dashboardTipPosition: '时间坐标 {time} · 位置 {percent}%',
         dashboardNeverForget: '固定 · 永不遗忘',
         dashboardPinnedShort: '固定',
-        dashboardCurveAria: '记忆遗忘曲线。按 Tab 聚焦图表，方向键移动十字线，按 Enter 选中记忆。',
+        dashboardCurveAria: '记忆遗忘曲线。',
+        dashboardMetaCycle: '周期 {days} 天',
+        dashboardMetaReview: '每次复习回拨 {fraction} 个周期',
+        dashboardMetaUpdated: '更新于 {time}',
+        dashboardPickerHint: '选择工作区后，会以工作区为中心显示记忆拓扑：不同会话的分支从中心向四周延伸，记忆越新离中心越近。点击某条记忆，才会显示这条记忆单独的遗忘曲线。',
+        dashboardNoPath: '（尚未关联本地路径）',
+        dashboardWsDesc: 'DSH 桌面工作区 · 记忆数据保存在本机',
+        dashboardDetachedDesc: '已脱离当前 DSH 工作区列表 · 仍可查看本机记忆',
+        dashboardWsActive: '活跃 {count}',
+        dashboardWsPinned: '固定 {count}',
+        dashboardWsArchived: '已归档 {count}',
+        dashboardEnterTopology: '进入记忆拓扑 →',
+        dashboardWorkspaceEmpty: '{name} 还没有任何记忆。',
+        dashboardEmptyWorkspaceHint: '当这个工作区里的会话调用 memory_save 或完成自动总结后，记忆会出现在这里。',
+        dashboardBackToWorkspaces: '返回工作区列表',
+        dashboardTopoHeading: '记忆拓扑',
+        dashboardTopoSummary: '{sessions} 个会话 · {count} 条活跃记忆',
+        dashboardTopoAria: '以工作区为中心的记忆拓扑：不同会话在四周延伸，记忆越新离中心越近',
+        dashboardNodeAria: '{title}，权重 {percent}，点击查看这条记忆的遗忘曲线',
+        dashboardCoreSub: '工作区 · {count} 条记忆',
+        dashboardOtherSessions: '其他会话',
+        dashboardSessionUnknown: '未知会话',
+        dashboardSessionName: '会话 {id}',
+        dashboardSessionCount: '{count} 条记忆',
+        dashboardLegendPinned: '固定记忆 · 永不遗忘',
+        dashboardLegendCenter: '中心：工作区',
+        dashboardTopoNote: '中心是工作区；从中心向外延伸的是不同会话的分支，每条记忆挂在它所属会话的臂上。记忆越新，离中心越近。悬停查看摘要，点击节点查看这条记忆自己的遗忘曲线；点击空白处或再点一次可取消选中。',
+        dashboardDetailEmpty: '点击拓扑里的记忆节点（或下方列表中的记忆），这里会显示这一条记忆自己的遗忘曲线、权重与剩余时间。',
+        dashboardDetailEmptyHint: '未选中记忆时，不显示任何曲线。',
+        dashboardDetailClose: '关闭这条记忆的曲线',
+        dashboardStatWeight: '当前权重',
+        dashboardStatRemaining: '剩余时间',
+        dashboardStatUpdated: '上次更新',
+        dashboardStatPosition: '在周期中的位置',
+        dashboardCurveResidual: '残值 5%',
+        dashboardCurveAriaDetail: '这条记忆的遗忘曲线，当前权重 {percent}',
+        dashboardCurveNoteDetail: '权重从写入时的 100% 沿幂律曲线衰减，到周期结束时保留 5% 残值并自动归档。高亮点是这条记忆当前所在的位置（时间坐标 {time}）。',
+        dashboardCurveNotePinned: '固定记忆：权重始终保持 100%，不衰减、不归档。',
+        dashboardTipFoot: '点击查看这条记忆自己的遗忘曲线',
         retentionVerificationActive: '当前启用了临时验证：实际遗忘周期为 {seconds} 秒（在插件配置中设置；设为 0 可关闭）。',
         dashboardLoadFailed: '无法加载仪表盘。',
         unitDay: '天',
@@ -1187,21 +1367,20 @@ window.__ModuleLoader__.load({
     // Pure interaction logic and the workspace combobox are exposed for unit
     // tests; the plugin runtime ignores this property.
     const __test = {
-      DASH_GEOMETRY,
+      DASH_TOPO,
+      DASH_PLOT,
       dashboardCurveWeight,
+      formatDashboardPercent,
+      shortMemoryTitle,
+      buildDashboardTopology,
+      dashboardNodeLabel,
+      dashboardSessionShort,
       workspaceDisplayName,
       filterWorkspaceList,
       pickerReduce,
-      buildDashboardClusters,
       dashboardMemoryTitle,
       dashboardUpdatedMs,
       visibleDashboardMemories,
-      pruneDashboardHover,
-      pruneDashboardSelection,
-      toggleDashboardSelection,
-      dashboardHoverSig,
-      dashboardClusterForHover,
-      findDashboardCluster,
       dashboardRelativeParts,
       WorkspacePicker,
       dictionaries,
@@ -1257,10 +1436,8 @@ window.__ModuleLoader__.load({
           const [dashboardError, setDashboardError] = useState('')
           const [dashboardTick, setDashboardTick] = useState(0)
           const [dashboardWorkspaceId, setDashboardWorkspaceId] = useState('')
-          const [curveHover, setCurveHover] = useState(null)
           const [dashboardHover, setDashboardHoverState] = useState(null)
-          const [dashSelected, setDashSelected] = useState([])
-          const [dashEnter, setDashEnter] = useState(false)
+          const [dashSelectedId, setDashSelectedId] = useState('')
           const [dashRemain, setDashRemain] = useState(15)
           const [dashSearch, setDashSearch] = useState('')
           const [dashType, setDashType] = useState('all')
@@ -1296,15 +1473,8 @@ window.__ModuleLoader__.load({
           const wsLoadSeqRef = useRef(0)
           const detailRequestRef = useRef(0)
           const fileInputRef = useRef(null)
-          const dashSelectedRef = useRef([])
-          const dashEnterTimerRef = useRef(null)
           const dashRemainRef = useRef(15)
-          const dashKbPosRef = useRef(null)
-          const dashHoverRef = useRef(null)
           const dashListRef = useRef(null)
-          const dashWrapRef = useRef(null)
-          const dashChartRef = useRef(null)
-          const dashTooltipRef = useRef(null)
 
           useEffect(() => {
             if (!form || typeof form.subscribe !== 'function') return undefined
@@ -2336,14 +2506,21 @@ window.__ModuleLoader__.load({
             )
           }
 
-          dashSelectedRef.current = dashSelected
+          // Keep the dashboard's selected memory and hover in sync after a
+          // refresh: ids that disappeared (archived/removed) are dropped.
+          useEffect(() => {
+            if (view !== 'dashboard' || !dashboard) return
+            const project = dashboard.workspaces && dashboard.workspaces[0]
+            const ids = new Set((project && Array.isArray(project.memories) ? project.memories : []).map(memory => String(memory.id)))
+            setDashSelectedId(previous => (previous && ids.has(previous) ? previous : ''))
+            setDashboardHoverState(previous => (previous && previous.id && ids.has(String(previous.id)) ? previous : null))
+          }, [dashboard, view])
 
           useEffect(() => {
-            if (view !== 'dashboard' || !dashboard || !dashEnter) return undefined
-            const timer = window.setTimeout(() => setDashEnter(false), 2000)
-            dashEnterTimerRef.current = timer
-            return () => window.clearTimeout(timer)
-          }, [view, dashboard, dashEnter])
+            if (view === 'dashboard') return
+            setDashSelectedId('')
+            setDashboardHoverState(null)
+          }, [view])
 
           useEffect(() => {
             if (view !== 'dashboard' || !dashboardWorkspaceId) return undefined
@@ -2363,10 +2540,8 @@ window.__ModuleLoader__.load({
           }, [view, dashboardWorkspaceId])
 
           useEffect(() => {
-            dashKbPosRef.current = null
-            dashHoverRef.current = null
+            setDashSelectedId('')
             setDashboardHoverState(null)
-            setDashSelected([])
             setDashType('all')
             setDashSearch('')
             setDashPinned(false)
@@ -2374,150 +2549,15 @@ window.__ModuleLoader__.load({
           }, [dashboardWorkspaceId])
 
           useEffect(() => {
-            if (view !== 'dashboard' || !dashboard) return
-            const project = dashboard.workspaces && dashboard.workspaces[0]
-            const ids = new Set((project && Array.isArray(project.memories) ? project.memories : []).map(memory => memory.id))
-            const currentHover = dashHoverRef.current
-            const prunedHover = pruneDashboardHover(currentHover, ids)
-            if (dashboardHoverSig(prunedHover) !== dashboardHoverSig(currentHover)) {
-              dashHoverRef.current = prunedHover
-              setDashboardHoverState(prunedHover)
-            }
-            setDashSelected(previous => {
-              const pruned = pruneDashboardSelection(previous, ids)
-              if (pruned === null) return previous.length === 0 ? previous : []
-              return pruned === previous ? previous : pruned
-            })
-          }, [dashboard])
-
-          useEffect(() => {
-            const wrap = dashWrapRef.current
-            const svg = dashChartRef.current
-            const tip = dashTooltipRef.current
-            const hover = dashboardHover
-            if (!wrap || !svg || !tip || !hover) return
-            if (typeof wrap.getBoundingClientRect !== 'function' || typeof svg.getBoundingClientRect !== 'function' || typeof tip.getBoundingClientRect !== 'function') return
-            const wrapRect = wrap.getBoundingClientRect()
-            const svgRect = svg.getBoundingClientRect()
-            const wrapW = wrap.clientWidth || wrapRect.width
-            const wrapH = wrap.clientHeight || wrapRect.height
-            const width = tip.offsetWidth || tip.getBoundingClientRect().width
-            const height = tip.offsetHeight || tip.getBoundingClientRect().height
-            if (!wrapW || !wrapH || !svgRect.width || !width || !height) return
-            const project = dashboard && dashboard.workspaces && dashboard.workspaces[0]
-            const clusters = buildDashboardClusters(project && Array.isArray(project.memories) ? project.memories : [])
-            let cx
-            let cy
-            if (hover.kind === 'curve') {
-              const position = Math.min(1, Math.max(0, Number(hover.position) || 0))
-              cx = DASH_GEOMETRY.plotLeft + position * (DASH_GEOMETRY.plotRight - DASH_GEOMETRY.plotLeft)
-              cy = DASH_GEOMETRY.plotTop + (1 - dashboardCurveWeight(position)) * (DASH_GEOMETRY.plotBottom - DASH_GEOMETRY.plotTop)
-            } else {
-              const cluster = dashboardClusterForHover(clusters, hover)
-              if (!cluster) return
-              cx = cluster.x
-              cy = cluster.y
-            }
-            const ax = (svgRect.left - wrapRect.left) + (cx / DASH_GEOMETRY.width) * svgRect.width
-            const ay = (svgRect.top - wrapRect.top) + (cy / DASH_GEOMETRY.height) * svgRect.height
-            const left = Math.min(Math.max(ax - width / 2, 6), Math.max(6, wrapW - width - 6))
-            let top = ay - height - 14
-            const below = top < 4
-            if (below) top = ay + 16
-            if (top + height > wrapH - 2) top = Math.max(4, wrapH - height - 2)
-            tip.style.left = Math.round(left) + 'px'
-            tip.style.top = Math.round(top) + 'px'
-            const arrow = typeof tip.querySelector === 'function' ? tip.querySelector('.dshm-dash-arrow') : null
-            if (arrow) {
-              arrow.className = 'dshm-dash-arrow ' + (below ? 'dshm-dash-arrow--up' : 'dshm-dash-arrow--down')
-              arrow.style.left = Math.round(Math.min(Math.max(ax - left - 5, 8), Math.max(8, width - 18))) + 'px'
-              arrow.style.top = below ? '-10px' : 'auto'
-              arrow.style.bottom = below ? 'auto' : '-10px'
-            }
-          }, [dashboardHover, dashboard])
-
-          useEffect(() => {
             if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
-            const allowed = '.dshm-dash-chart, .dshm-dash-tip, .dshm-dash-selbar, .dshm-dash-memory, .dshm-dash-search, .dshm-dash-chips, .dshm-dash-filter-info, .dshm-dash-refresh, .dshm-dash-toolbar, .dshm-wsp, button, a, input, select, label'
-            const onPointerDown = event => {
-              const target = event && event.target
-              if (!target || typeof target.closest !== 'function') return
-              if (target.closest(allowed)) return
-              if (dashSelectedRef.current.length > 0) {
-                dashSelectedRef.current = []
-                setDashSelected([])
-              }
-              if (dashHoverRef.current && dashHoverRef.current.source !== 'keyboard') {
-                dashHoverRef.current = null
-                setDashboardHoverState(null)
-              }
-            }
             const onKeyDown = event => {
-              if (event.key !== 'Escape') return
-              if (dashSelectedRef.current.length > 0 || dashHoverRef.current) {
-                dashKbPosRef.current = null
-                dashSelectedRef.current = []
-                dashHoverRef.current = null
-                setDashSelected([])
-                setDashboardHoverState(null)
-              }
+              if (!event || event.key !== 'Escape') return
+              setDashSelectedId('')
+              setDashboardHoverState(null)
             }
-            const onWindowKeyDownCapture = event => {
-              if (event.key !== 'Escape') return
-              if (dashSelectedRef.current.length === 0 && !dashHoverRef.current) return
-              if (typeof event.preventDefault === 'function') event.preventDefault()
-              if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
-              if (typeof event.stopPropagation === 'function') event.stopPropagation()
-              clearDashboardAll()
-            }
-            const onResize = () => {
-              if (dashHoverRef.current) setDashboardHoverState({ ...dashHoverRef.current })
-            }
-            document.addEventListener('pointerdown', onPointerDown)
             document.addEventListener('keydown', onKeyDown)
-            window.addEventListener('keydown', onWindowKeyDownCapture, true)
-            window.addEventListener('resize', onResize)
-            return () => {
-              document.removeEventListener('pointerdown', onPointerDown)
-              document.removeEventListener('keydown', onKeyDown)
-              window.removeEventListener('keydown', onWindowKeyDownCapture, true)
-              window.removeEventListener('resize', onResize)
-            }
+            return () => document.removeEventListener('keydown', onKeyDown)
           }, [])
-
-          const setDashboardHover = next => {
-            const normalized = next && next.kind === 'cluster' && (!next.ids || next.ids.length === 0) ? null : next
-            const current = dashHoverRef.current
-            if (!normalized && !current) return
-            if (normalized && current && normalized.source === current.source && dashboardHoverSig(normalized) === dashboardHoverSig(current)) return
-            dashHoverRef.current = normalized
-            setDashboardHoverState(normalized)
-          }
-
-          const setHoverFromCluster = (cluster, source) => {
-            if (!cluster) return
-            if (cluster.members.length === 1) setDashboardHover({ kind: 'memory', id: cluster.members[0].id, source })
-            else setDashboardHover({ kind: 'cluster', ids: cluster.memberIds.slice(), source })
-          }
-
-          const clearDashSelection = () => {
-            dashSelectedRef.current = []
-            setDashSelected([])
-          }
-
-          const toggleDashSelection = ids => {
-            const current = Array.isArray(dashSelectedRef.current) ? dashSelectedRef.current : []
-            const next = toggleDashboardSelection(current, ids)
-            dashSelectedRef.current = next
-            setDashSelected(next)
-          }
-
-          const clearDashboardAll = () => {
-            dashKbPosRef.current = null
-            dashSelectedRef.current = []
-            setDashSelected([])
-            setDashboardHover(null)
-          }
 
           function formatDuration(ms) {
             if (!Number.isFinite(ms)) return ''
@@ -2549,725 +2589,686 @@ window.__ModuleLoader__.load({
             return tf('dashboardRelativeDay', { count: parts.count })
           }
 
+          function formatClock(iso) {
+            const date = new Date(iso)
+            if (!iso || Number.isNaN(date.getTime())) return ''
+            const pad = n => String(n).padStart(2, '0')
+            return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+          }
+
+          function dashboardSessionLabel(key) {
+            if (key === DASH_OTHER_SESSION) return t('dashboardOtherSessions')
+            if (!key) return t('dashboardSessionUnknown')
+            return tf('dashboardSessionName', { id: dashboardSessionShort(key) })
+          }
+
+          function setDashHover(id, source) {
+            setDashboardHoverState(previous => {
+              if (!id) return previous === null ? previous : null
+              if (previous && previous.id === id && previous.source === source) return previous
+              return { id, source }
+            })
+          }
+
+          function toggleDashSelected(id) {
+            const key = String(id)
+            setDashSelectedId(previous => (previous === key ? '' : key))
+          }
+
+          function clearDashSelected() {
+            setDashSelectedId('')
+            setDashboardHoverState(null)
+          }
+
+          // Walks the DOM chain without relying on Element.closest(), which is
+          // not available on every SVG element in every engine. Interactive
+          // descendants are tagged with data-dash-keep so a click on them never
+          // counts as a click on empty space.
+          function insideDashInteractive(target) {
+            let node = target || null
+            let guard = 0
+            const stop = typeof document === 'undefined' ? null : document.body
+            while (node && guard < 60 && node !== stop) {
+              guard += 1
+              if (typeof node.getAttribute === 'function') {
+                if (node.getAttribute('data-dash-keep')) return true
+                const tag = String(node.tagName || '').toUpperCase()
+                if (tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || tag === 'SELECT' || tag === 'LABEL' || tag === 'TEXTAREA' || tag === 'OPTION') return true
+              }
+              node = node.parentNode || null
+            }
+            return false
+          }
+
+          function renderTopologySvg(topo, selectedId, coreName, corePath) {
+            const C = DASH_TOPO
+            const defs = []
+            defs.push(h('radialGradient', { key: 'core', id: 'dshmTopoCore', cx: '36%', cy: '30%', r: '78%' },
+              h('stop', { offset: '0%', stopColor: '#f5f3ff' }),
+              h('stop', { offset: '28%', stopColor: '#a5b4fc' }),
+              h('stop', { offset: '62%', stopColor: '#4f46e5' }),
+              h('stop', { offset: '100%', stopColor: '#0b1030' }),
+            ))
+            const safeId = id => String(id).replace(/[^A-Za-z0-9_-]/g, '_')
+            topo.nodes.forEach(node => {
+              const m = node.memory
+              const dx = node.x - C.cx
+              const dy = node.y - C.cy
+              const len = Math.hypot(dx, dy) || 1
+              const ux = dx / len
+              const uy = dy / len
+              const x1 = C.cx + C.coreRadius * ux
+              const y1 = C.cy + C.coreRadius * uy
+              const x2 = node.x - (node.dotR + 3) * ux
+              const y2 = node.y - (node.dotR + 3) * uy
+              defs.push(h('linearGradient', {
+                key: 'edge-' + node.id,
+                id: 'dshmTopoEdge-' + safeId(node.id),
+                gradientUnits: 'userSpaceOnUse',
+                x1: x1.toFixed(1), y1: y1.toFixed(1), x2: x2.toFixed(1), y2: y2.toFixed(1),
+              },
+                h('stop', { offset: '0%', stopColor: node.arm.color, stopOpacity: 0.10 }),
+                h('stop', { offset: '100%', stopColor: node.arm.color, stopOpacity: 0.72 }),
+              ))
+            })
+            const parts = []
+            parts.push(h('defs', { key: 'defs' }, defs))
+            ;[96, 170, 244, 318].forEach(r => {
+              parts.push(h('circle', { key: 'ring-' + r, cx: C.cx, cy: C.cy, r, fill: 'none', stroke: 'rgba(165,180,252,.09)', strokeWidth: 1, strokeDasharray: '2 7' }))
+            })
+            parts.push(h('circle', { key: 'orbit', className: 'topo-orbit', cx: C.cx, cy: C.cy, r: 196, fill: 'none', stroke: 'rgba(125,211,252,.2)', strokeWidth: 1, strokeDasharray: '3 10' }))
+            topo.nodes.forEach(node => {
+              const selected = node.id === selectedId
+              const dx = node.x - C.cx
+              const dy = node.y - C.cy
+              const len = Math.hypot(dx, dy) || 1
+              const ux = dx / len
+              const uy = dy / len
+              parts.push(h('line', {
+                key: 'edge-line-' + node.id,
+                className: 'topo-edge' + (selected ? ' is-selected' : ''),
+                x1: (C.cx + C.coreRadius * ux).toFixed(1),
+                y1: (C.cy + C.coreRadius * uy).toFixed(1),
+                x2: (node.x - (node.dotR + 3) * ux).toFixed(1),
+                y2: (node.y - (node.dotR + 3) * uy).toFixed(1),
+                stroke: 'url(#dshmTopoEdge-' + safeId(node.id) + ')',
+                strokeWidth: selected ? 2 : 1.25,
+                strokeLinecap: 'round',
+                style: selected ? { filter: 'drop-shadow(0 0 5px ' + node.arm.color + ')' } : undefined,
+              }))
+            })
+            topo.arms.forEach(arm => {
+              const rad = arm.angle * Math.PI / 180
+              const lr = arm.endR + 18
+              const lx = C.cx + lr * Math.cos(rad)
+              const ly = C.cy + lr * Math.sin(rad)
+              const cosv = Math.cos(rad)
+              const anchor = cosv > 0.25 ? 'start' : cosv < -0.25 ? 'end' : 'middle'
+              // Near-horizontal arms put the outermost node's label on the same
+              // line as the arm label; lift the arm caption above that row.
+              const labelY = ly + (Math.abs(cosv) > 0.5 ? -22 : 0)
+              const label = dashboardSessionLabel(arm.key)
+              parts.push(h('text', { key: 'arm-' + arm.key, className: 'topo-arm-label', x: lx.toFixed(1), y: labelY.toFixed(1), textAnchor: anchor, fill: arm.color }, label))
+              parts.push(h('text', { key: 'arm-sub-' + arm.key, className: 'topo-arm-sub', x: lx.toFixed(1), y: (labelY + 13).toFixed(1), textAnchor: anchor }, tf('dashboardSessionCount', { count: arm.members.length })))
+            })
+            parts.push(h('g', { key: 'core', className: 'topo-core' },
+              h('circle', { cx: C.cx, cy: C.cy, r: 66, fill: 'rgba(99,102,241,.14)' }),
+              h('circle', { cx: C.cx, cy: C.cy, r: C.coreRadius, fill: 'url(#dshmTopoCore)', stroke: 'rgba(199,210,254,.65)', strokeWidth: 1.2 }),
+              h('ellipse', { cx: C.cx - 16, cy: C.cy - 24, rx: 24, ry: 10, fill: 'rgba(255,255,255,.22)', transform: `rotate(-24 ${C.cx - 16} ${C.cy - 24})` }),
+              h('text', { className: 'topo-core-name', x: C.cx, y: C.cy - 2, textAnchor: 'middle' }, shortMemoryTitle(coreName || '', 18)),
+              h('text', { className: 'topo-core-sub', x: C.cx, y: C.cy + 14, textAnchor: 'middle' }, tf('dashboardCoreSub', { count: topo.nodes.length })),
+              corePath ? h('text', { className: 'topo-core-path', x: C.cx, y: C.cy + 27, textAnchor: 'middle' }, shortMemoryTitle(corePath, 40)) : null,
+            ))
+            topo.nodes.forEach(node => {
+              const m = node.memory
+              const selected = node.id === selectedId
+              const x = node.x
+              const y = node.y
+              const color = node.color
+              const dotR = node.dotR
+              const cosv = Math.cos((node.arm.angle + (node.rankWiggle || 0)) * Math.PI / 180)
+              const anchor = cosv >= 0 ? 'start' : 'end'
+              const lx = x + (cosv >= 0 ? 1 : -1) * (dotR + 10)
+              const hovered = dashboardHover && String(dashboardHover.id) === node.id
+              parts.push(h('g', {
+                key: 'node-' + node.id,
+                className: 'topo-node' + (selected ? ' is-selected' : '') + (hovered ? ' is-hover' : ''),
+                'data-node': node.id,
+                'data-dash-keep': '1',
+                tabIndex: 0,
+                role: 'button',
+                'aria-label': tf('dashboardNodeAria', { title: m.title, percent: formatDashboardPercent(m.weight) }),
+                style: { '--c': color },
+                onClick: event => {
+                  if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+                  toggleDashSelected(node.id)
+                },
+                onKeyDown: event => {
+                  if (!event || (event.key !== 'Enter' && event.key !== ' ')) return
+                  if (typeof event.preventDefault === 'function') event.preventDefault()
+                  if (typeof event.stopPropagation === 'function') event.stopPropagation()
+                  toggleDashSelected(node.id)
+                },
+                onMouseEnter: () => setDashHover(node.id, 'node'),
+                onMouseLeave: () => setDashHover('', ''),
+                onFocus: () => setDashHover(node.id, 'keyboard'),
+                onBlur: () => setDashHover('', ''),
+              },
+                h('circle', { className: 'topo-halo', cx: x.toFixed(1), cy: y.toFixed(1), r: dotR + 8, fill: color, fillOpacity: 0.16 }),
+                m.pinned === true ? h('circle', { className: 'topo-pin-ring', cx: x.toFixed(1), cy: y.toFixed(1), r: dotR + 5, fill: 'none', stroke: 'rgba(251,191,36,.7)', strokeWidth: 1.1 }) : null,
+                h('circle', { className: 'topo-dot', cx: x.toFixed(1), cy: y.toFixed(1), r: dotR, fill: color, stroke: 'rgba(255,255,255,.65)', strokeWidth: 1.1 }),
+                h('circle', { className: 'topo-dot-hi', cx: (x - dotR * 0.3).toFixed(1), cy: (y - dotR * 0.35).toFixed(1), r: (dotR * 0.28).toFixed(1), fill: 'rgba(255,255,255,.8)', pointerEvents: 'none' }),
+                selected ? h('circle', { className: 'topo-sel-ring', cx: x.toFixed(1), cy: y.toFixed(1), r: dotR + 9, fill: 'none', stroke: 'rgba(165,243,252,.9)', strokeWidth: 1.4 }) : null,
+                selected ? h('circle', { className: 'topo-pulse', cx: x.toFixed(1), cy: y.toFixed(1), r: dotR, fill: 'none', stroke: 'rgba(165,243,252,.85)', strokeWidth: 1.4 }) : null,
+                selected ? h('text', { className: 'topo-sel-label', x: lx.toFixed(1), y: (y + 4).toFixed(1), textAnchor: anchor }, shortMemoryTitle(m.title, 10)) : null,
+              ))
+            })
+            return h('svg', {
+              className: 'dshm-topo-svg',
+              viewBox: `0 0 ${C.width} ${C.height}`,
+              role: 'group',
+              'aria-label': t('dashboardTopoAria'),
+            }, parts)
+          }
+
+          function renderTooltip(node, wsName) {
+            if (!node) return null
+            const m = node.memory
+            const color = node.color
+            const below = node.y < 170
+            const leftPct = (node.x / DASH_TOPO.width * 100).toFixed(1) + '%'
+            const topPct = (node.y / DASH_TOPO.height * 100).toFixed(1) + '%'
+            const left = `clamp(132px, ${leftPct}, calc(100% - 132px))`
+            return h('div', {
+              className: 'dshm-topo-tip' + (below ? ' is-below' : ''),
+              role: 'tooltip',
+              style: { left, top: topPct },
+            },
+              h('div', { className: 'dshm-tip-title' },
+                h('span', { className: 'dshm-tip-dot', style: { background: color, color } }),
+                h('span', null, m.title),
+              ),
+              h('div', { className: 'dshm-tip-tags' },
+                h('span', { className: 'dshm-dash-chip dshm-dash-chip--small' }, dashboardTypeName(m.type)),
+                m.pinned === true ? h('span', { className: 'dshm-dash-chip dshm-dash-chip--pinned dshm-dash-chip--small' }, t('dashboardPinnedShort')) : null,
+                h('span', { className: 'dshm-dash-chip dshm-dash-chip--session dshm-dash-chip--small' },
+                  h('span', { className: 'dshm-dash-session-dot', style: { background: node.arm.color, color: node.arm.color } }),
+                  dashboardSessionLabel(node.arm.key),
+                ),
+              ),
+              h('div', { className: 'dshm-tip-line' },
+                h('span', { className: 'dshm-tip-label' }, t('dashboardTipWeight')),
+                h('span', { className: 'dshm-tip-value' }, formatDashboardPercent(m.weight)),
+              ),
+              h('div', { className: 'dshm-tip-line' },
+                h('span', { className: 'dshm-tip-label' }, t('dashboardTipRemaining')),
+                h('span', { className: 'dshm-tip-value' }, m.pinned === true ? t('dashboardNeverForget') : formatDuration(Number(m.remainingMs))),
+              ),
+              h('div', { className: 'dshm-tip-line' },
+                h('span', { className: 'dshm-tip-label' }, t('dashboardTipUpdated')),
+                h('span', { className: 'dshm-tip-value' }, formatRelative(m.updatedAt)),
+              ),
+              h('div', { className: 'dshm-tip-foot' }, t('dashboardTipFoot')),
+            )
+          }
+
+          function renderCurveSvg(memory, cycleMs) {
+            const P = DASH_PLOT
+            const W = P.right - P.left
+            const H = P.bottom - P.top
+            const pinned = memory.pinned === true
+            const position = Math.min(1, Math.max(0, Number(memory.position) || 0))
+            const weight = pinned ? 1 : dashboardCurveWeight(position)
+            const residualY = P.top + (1 - DASH_CURVE_RESIDUAL) * H
+            const grid = []
+            ;[1, 0.5, 0].forEach(w => {
+              const y = P.top + (1 - w) * H
+              grid.push(h('line', { key: 'gy-' + w, x1: P.left, y1: y.toFixed(2), x2: P.right, y2: y.toFixed(2), stroke: 'rgba(148,163,184,.16)', strokeWidth: 1 }))
+            })
+            for (let i = 1; i < 4; i += 1) {
+              const gx = P.left + (W * i) / 4
+              grid.push(h('line', { key: 'gx-' + i, x1: gx.toFixed(2), y1: P.top, x2: gx.toFixed(2), y2: P.bottom, stroke: 'rgba(148,163,184,.10)', strokeWidth: 1, strokeDasharray: '3 4' }))
+            }
+            const curve = []
+            const steps = 60
+            for (let s = 0; s <= steps; s += 1) {
+              const p = s / steps
+              const w = dashboardCurveWeight(p)
+              curve.push(`${(P.left + p * W).toFixed(2)},${(P.top + (1 - w) * H).toFixed(2)}`)
+            }
+            const points = curve.join(' ')
+            const px = P.left + position * W
+            const py = P.top + (1 - weight) * H
+            const percent = formatDashboardPercent(pinned ? 1 : (Number.isFinite(Number(memory.weight)) ? Number(memory.weight) : weight))
+            return h('svg', {
+              className: 'dshm-detail-chart',
+              viewBox: `0 0 ${P.width} ${P.height}`,
+              role: 'img',
+              'aria-label': tf('dashboardCurveAriaDetail', { percent }),
+            },
+              h('defs', null,
+                h('linearGradient', { id: 'dshmMemStroke', x1: '0', y1: '0', x2: '1', y2: '0' },
+                  h('stop', { offset: '0%', stopColor: '#818cf8' }),
+                  h('stop', { offset: '55%', stopColor: '#22d3ee' }),
+                  h('stop', { offset: '100%', stopColor: '#34d399' }),
+                ),
+                h('linearGradient', { id: 'dshmMemFill', x1: '0', y1: '0', x2: '0', y2: '1' },
+                  h('stop', { offset: '0%', stopColor: '#6366f1', stopOpacity: 0.36 }),
+                  h('stop', { offset: '100%', stopColor: '#06b6d4', stopOpacity: 0.02 }),
+                ),
+              ),
+              h('g', null, grid),
+              pinned
+                ? h('line', { x1: P.left, y1: P.top, x2: P.right, y2: P.top, stroke: '#fbbf24', strokeWidth: 3, strokeLinecap: 'round', style: { filter: 'drop-shadow(0 0 6px rgba(251,191,36,.55))' } })
+                : h(React.Fragment, null,
+                  h('line', { x1: P.left, y1: residualY.toFixed(2), x2: P.right, y2: residualY.toFixed(2), stroke: 'rgba(52,211,153,.45)', strokeWidth: 1.1, strokeDasharray: '4 4' }),
+                  h('text', { x: P.left + 6, y: (residualY - 5).toFixed(2), fontSize: 9.5, fill: '#6ee7b7' }, t('dashboardCurveResidual')),
+                  h('polygon', { points: `${P.left},${P.bottom} ${points} ${P.right},${P.bottom}`, fill: 'url(#dshmMemFill)' }),
+                  h('polyline', { className: 'dshm-detail-curve', points, stroke: 'url(#dshmMemStroke)' }),
+                ),
+              h('g', null, [1, 0.5, 0].map(w => h('text', { key: 'yl-' + w, x: 4, y: (P.top + (1 - w) * H + 3.5).toFixed(2), fontSize: 10, fill: 'rgba(203,213,235,.66)' }, formatDashboardPercent(w)))),
+              h('g', null, [0, 0.25, 0.5, 0.75, 1].map(p => {
+                const x = P.left + p * W
+                const label = p === 0 ? t('dashboardCurveStart') : p === 1 ? t('dashboardCurveEnd') : formatDuration(p * cycleMs)
+                const anchor = p === 0 ? 'start' : p === 1 ? 'end' : 'middle'
+                return h('text', { key: 'xt-' + p, x: x.toFixed(2), y: P.bottom + 20, fontSize: 9.5, fill: 'rgba(148,163,184,.86)', textAnchor: anchor }, label)
+              })),
+              h('line', { x1: px.toFixed(2), y1: py.toFixed(2), x2: px.toFixed(2), y2: P.bottom, stroke: 'rgba(165,180,252,.4)', strokeWidth: 1, strokeDasharray: '3 4' }),
+              h('line', { x1: P.left, y1: py.toFixed(2), x2: px.toFixed(2), y2: py.toFixed(2), stroke: 'rgba(165,180,252,.4)', strokeWidth: 1, strokeDasharray: '3 4' }),
+              h('circle', { className: 'dshm-detail-pulse', cx: px.toFixed(2), cy: py.toFixed(2), r: 8, fill: 'none', stroke: 'rgba(103,232,249,.7)', strokeWidth: 1.3 }),
+              h('circle', { cx: px.toFixed(2), cy: py.toFixed(2), r: 5, fill: '#67e8f9', stroke: 'rgba(8,15,30,.9)', strokeWidth: 1.6, style: { filter: 'drop-shadow(0 0 7px rgba(103,232,249,.95))' } }),
+              h('text', { className: 'dshm-detail-point-label', x: Math.min(Math.max(px, P.left + 34), P.right - 34).toFixed(2), y: Math.max(P.top + 12, py - 12).toFixed(2), textAnchor: 'middle' }, percent),
+            )
+          }
+
+          function renderDetail(memory, cycleMs) {
+            const pinned = memory.pinned === true
+            const percent = formatDashboardPercent(pinned ? 1 : memory.weight)
+            const position = Math.min(1, Math.max(0, Number(memory.position) || 0))
+            const node = topoNodes.get(String(memory.id))
+            const sessionColor = node ? node.arm.color : DASH_OTHER_COLOR
+            return h('div', { className: 'dshm-detail-inner' },
+              h('h5', { className: 'dshm-detail-title' }, memory.title),
+              h('div', { className: 'dshm-detail-chips' },
+                h('span', { className: 'dshm-dash-chip' }, dashboardTypeName(memory.type)),
+                pinned ? h('span', { className: 'dshm-dash-chip dshm-dash-chip--pinned' }, t('dashboardPinned')) : null,
+                h('span', { className: 'dshm-dash-chip dshm-dash-chip--session' },
+                  h('span', { className: 'dshm-dash-session-dot', style: { background: sessionColor, color: sessionColor } }),
+                  dashboardSessionLabel(memory.originSessionId),
+                ),
+              ),
+              h('div', { className: 'dshm-detail-stats' },
+                h('div', { className: 'dshm-detail-stat' },
+                  h('div', { className: 'dshm-detail-stat-label' }, t('dashboardStatWeight')),
+                  h('div', { className: 'dshm-detail-stat-value' }, percent),
+                ),
+                h('div', { className: 'dshm-detail-stat' },
+                  h('div', { className: 'dshm-detail-stat-label' }, t('dashboardStatRemaining')),
+                  h('div', { className: 'dshm-detail-stat-value' }, pinned ? t('dashboardNeverForget') : formatDuration(Number(memory.remainingMs))),
+                ),
+                h('div', { className: 'dshm-detail-stat' },
+                  h('div', { className: 'dshm-detail-stat-label' }, t('dashboardStatUpdated')),
+                  h('div', { className: 'dshm-detail-stat-value' }, formatRelative(memory.updatedAt)),
+                ),
+                h('div', { className: 'dshm-detail-stat' },
+                  h('div', { className: 'dshm-detail-stat-label' }, t('dashboardStatPosition')),
+                  h('div', { className: 'dshm-detail-stat-value' }, (position * 100).toFixed(1) + '%'),
+                ),
+              ),
+              h('div', { className: 'dshm-detail-chart-wrap' }, renderCurveSvg(memory, cycleMs)),
+              h('p', { className: 'dshm-detail-note' },
+                pinned ? t('dashboardCurveNotePinned') : tf('dashboardCurveNoteDetail', { time: formatDuration(position * cycleMs) }),
+              ),
+            )
+          }
+
+          let topoNodes = new Map()
+          const dashHover = dashboardHover
+
           function renderDashboard() {
             const data = dashboard
-            const selectedProject = data && Array.isArray(data.workspaces) && data.workspaces.length > 0 ? data.workspaces[0] : null
+            const allWorkspaces = workspaces
             const retention = (data && data.retention) || apiMeta.retention || {}
             const cycleDays = Number(retention.memoryCycleDays) || DEFAULT_MEMORY_CYCLE_DAYS
             const verificationSeconds = Number(retention.verificationCycleSeconds) || 0
             const fraction = normalizeReviewBack(retention.reviewBackFraction)
-            const fractionLabel = fraction === 1 / 8 ? t('retentionReviewEighth') : fraction === 1 / 3 ? t('retentionReviewThird') : t('retentionReviewQuarter')
+            const fractionText = fraction === 1 / 8 ? '1/8' : fraction === 1 / 3 ? '1/3' : '1/4'
             const cycleMs = Number(retention.effectiveCycleMs) || (verificationSeconds > 0 ? verificationSeconds * 1000 : cycleDays * 86400000)
-            const hero = h('section', { className: 'dshm-dash-hero' },
-                h('div', { className: 'dshm-dash-hero-glow', 'aria-hidden': 'true' }),
-                h('div', { className: 'dshm-dash-hero-head' },
-                  h('div', null,
-                    h('span', { className: 'dshm-dash-kicker' },
-                      h('span', { className: 'dshm-dash-live', 'aria-hidden': 'true' }),
-                      t('dashboardLive'),
-                    ),
-                    h('h3', { className: 'dshm-dash-title' }, t('dashboardTitle')),
-                    h('p', { className: 'dshm-dash-sub' }, t('dashboardSubtitle')),
+            const selectedProject = data && dashboardWorkspaceId && Array.isArray(data.workspaces)
+              ? data.workspaces.find(item => item.id === dashboardWorkspaceId) || null
+              : null
+            const activeMemories = selectedProject && Array.isArray(selectedProject.memories) ? selectedProject.memories : []
+            const archivedCount = selectedProject && selectedProject.stats ? Number(selectedProject.stats.archivedCount) || 0 : 0
+            const pinnedCount = activeMemories.filter(memory => memory.pinned === true).length
+            const averageWeight = selectedProject ? selectedProject.averageWeight : null
+            const topo = buildDashboardTopology(activeMemories, Date.now())
+            topoNodes = new Map(topo.nodes.map(node => [node.id, node]))
+            const selectedId = dashSelectedId && topoNodes.has(String(dashSelectedId)) ? String(dashSelectedId) : ''
+            const selectedMemory = selectedId ? topoNodes.get(selectedId).memory : null
+            const hoverNode = dashHover && dashHover.id ? topoNodes.get(String(dashHover.id)) || null : null
+            const tooltipNode = hoverNode && dashHover.source !== 'list' ? hoverNode : null
+            const generatedClock = data ? formatClock(data.generatedAt) : ''
+            const metaParts = [
+              tf('dashboardMetaCycle', { days: cycleDays }),
+              tf('dashboardMetaReview', { fraction: fractionText }),
+            ]
+            if (generatedClock) metaParts.push(tf('dashboardMetaUpdated', { time: generatedClock }))
+            metaParts.push(tf('dashboardAutoRefresh', { seconds: dashRemain }))
+            const selectedWorkspaceItem = allWorkspaces.find(item => item.id === dashboardWorkspaceId) || selectedProject
+            const wsName = selectedWorkspaceItem ? workspaceDisplayName(selectedWorkspaceItem) : ''
+            const wsPath = selectedWorkspaceItem && selectedWorkspaceItem.path ? String(selectedWorkspaceItem.path) : ''
+            const hero = h('section', { className: 'dshm-dash-hero dshm-glass' },
+              h('div', { className: 'dshm-dash-hero-glow', 'aria-hidden': 'true' }),
+              h('div', { className: 'dshm-dash-hero-head' },
+                h('div', null,
+                  h('span', { className: 'dshm-dash-kicker' },
+                    h('span', { className: 'dshm-dash-live', 'aria-hidden': 'true' }),
+                    t('dashboardLive'),
                   ),
-                  h('button', {
-                    type: 'button',
-                    className: 'dshm-dash-refresh' + (dashboardLoading ? ' is-loading' : ''),
-                    disabled: dashboardLoading || dashboardWorkspaceId === '',
-                    onClick: () => setDashboardTick(value => value + 1),
+                  h('h3', { className: 'dshm-dash-title' }, t('dashboardTitle')),
+                  h('p', { className: 'dshm-dash-sub' }, t('dashboardSubtitle')),
+                ),
+                h('button', {
+                  type: 'button',
+                  className: 'dshm-dash-refresh',
+                  onClick: () => setDashboardTick(value => value + 1),
+                },
+                  h('span', { className: 'dshm-dash-refresh-icon', 'aria-hidden': 'true' }, '⟳'),
+                  t('dashboardRefresh'),
+                ),
+              ),
+              h('div', { className: 'dshm-dash-toolbar' },
+                h('label', { className: 'dshm-dash-workspace-label', htmlFor: 'dash-ws-select' }, t('dashboardWorkspaceLabel')),
+                h('select', {
+                  id: 'dash-ws-select',
+                  className: 'dshm-dash-select',
+                  style: selectStyle,
+                  value: dashboardWorkspaceId,
+                  onChange: event => {
+                    setDashboardWorkspaceId(event.target.value)
+                    setDashSelectedId('')
+                    setDashboardHoverState(null)
                   },
-                    h('span', { className: 'dshm-dash-refresh-icon', 'aria-hidden': 'true' }, '⟳'),
-                    t('dashboardRefresh'),
-                  ),
+                },
+                  h('option', { value: '', style: optionStyle }, t('dashboardWorkspaceSelect')),
+                  allWorkspaces.map(item => h('option', { key: item.id, value: item.id, style: optionStyle }, workspaceDisplayName(item))),
                 ),
-                h('div', { className: 'dshm-dash-toolbar' },
-                  h('label', { className: 'dshm-dash-workspace-label', htmlFor: 'dshm-dash-workspace' }, t('dashboardWorkspaceLabel')),
-                  h(WorkspacePicker, {
-                    id: 'dshm-dash-workspace',
-                    className: 'dshm-dash-workspace-picker',
-                    items: workspaces,
-                    value: dashboardWorkspaceId,
-                    disabled: wsLoading || workspaces.length === 0,
-                    placeholder: t('dashboardWorkspaceSelect'),
-                    ariaLabel: t('dashboardWorkspaceLabel'),
-                    toggleLabel: t('workspacePickerToggle'),
-                    emptyLabel: t('dashboardNoWorkspaces'),
-                    noMatchLabel: t('pickerNoMatch'),
-                    onChange: nextId => {
-                      if (nextId === dashboardWorkspaceId) return
-                      dashKbPosRef.current = null
-                      dashHoverRef.current = null
-                      setDashboardHoverState(null)
-                      setDashSelected([])
-                      setDashEnter(true)
-                      setDashboard(null)
-                      setDashboardError('')
-                      setDashboardWorkspaceId(nextId)
-                    },
-                  }),
-                  data && data.generatedAt && h('div', { className: 'dshm-dash-meta' },
-                    verificationSeconds > 0
-                      ? tf('dashboardVerificationLegend', { seconds: verificationSeconds, fraction: fractionLabel })
-                      : tf('dashboardCycleLegend', { days: cycleDays, fraction: fractionLabel }),
-                    h('br'),
-                    tf('dashboardUpdated', { time: formatTime(data.generatedAt) }),
-                    ' · ',
-                    tf('dashboardAutoRefresh', { seconds: dashRemain }),
-                  ),
-                ),
+                h('div', { className: 'dshm-dash-meta' }, metaParts.join(' · ')),
+              ),
             )
-
-            if (!selectedProject) {
-              return h('div', { className: 'dshm-dash' },
-                hero,
-                !dashboardWorkspaceId
-                  ? h('div', { className: 'dshm-dash-empty' },
-                      h('span', { className: 'dshm-dash-empty-icon' }, '◌'),
-                      workspaces.length === 0 ? t('dashboardNoWorkspaces') : t('dashboardEmptyPrompt'),
-                    )
-                  : dashboardError
-                    ? h('div', { className: 'dshm-dash-error' }, dashboardError)
-                    : dashboard && !selectedProject
-                      ? h('div', { className: 'dshm-dash-empty' },
-                          h('span', { className: 'dshm-dash-empty-icon' }, '◌'),
-                          t('dashboardNoProjects'),
-                        )
-                      : h('div', { className: 'dshm-dash-loading' },
-                          h('span', { className: 'dshm-dash-loading-spinner', 'aria-hidden': 'true' }),
-                          t('dashboardLoading'),
-                        ),
-              )
-            }
-
-            const memories = Array.isArray(selectedProject.memories) ? selectedProject.memories : []
-            const stats = selectedProject.stats || {}
-            const totalActive = Number(stats.activeCount !== undefined ? stats.activeCount : memories.length)
-            const totalPinned = Number(stats.pinnedCount !== undefined ? stats.pinnedCount : memories.filter(memory => memory.pinned === true).length)
-            const archivedCount = Number(stats.archivedCount) || 0
-            const decaying = memories.filter(memory => memory.pinned !== true)
-            const averageWeight = selectedProject.averageWeight !== undefined && selectedProject.averageWeight !== null
-              ? Number(selectedProject.averageWeight)
-              : (decaying.length > 0 ? decaying.reduce((sum, memory) => sum + (Number(memory.weight) || 0), 0) / decaying.length : null)
-            const clusters = buildDashboardClusters(memories)
-            const hover = dashboardHover
-            const hoverCluster = dashboardClusterForHover(clusters, hover)
-            const hoverIds = []
-            if (hover && hover.kind === 'memory') hoverIds.push(hover.id)
-            else if (hover && hover.kind === 'cluster') hover.ids.forEach(id => hoverIds.push(id))
-            if (hoverCluster) hoverCluster.memberIds.forEach(id => { if (!hoverIds.includes(id)) hoverIds.push(id) })
-            const selectedIds = Array.isArray(dashSelected) ? dashSelected : []
-            const selectedSet = new Set(selectedIds)
-            const selectedClusters = clusters.filter(cluster => cluster.memberIds.some(id => selectedSet.has(id)))
-            const visible = visibleDashboardMemories(memories, { search: dashSearch, typeFilter: dashType, pinnedOnly: dashPinned, sort: dashSort })
-            const hasOtherType = memories.some(memory => !DASH_KNOWN_TYPES.includes(memory.type))
-            const hasFilter = String(dashSearch || '').trim() !== '' || dashType !== 'all' || dashPinned
-            const plotWidth = DASH_GEOMETRY.plotRight - DASH_GEOMETRY.plotLeft
-            const plotHeight = DASH_GEOMETRY.plotBottom - DASH_GEOMETRY.plotTop
-            const curvePoints = []
-            for (let index = 0; index <= 64; index += 1) {
-              const position = index / 64
-              curvePoints.push(`${(DASH_GEOMETRY.plotLeft + position * plotWidth).toFixed(2)},${(DASH_GEOMETRY.plotTop + (1 - dashboardCurveWeight(position)) * plotHeight).toFixed(2)}`)
-            }
-            const clusterRadius = cluster => cluster.members.length > 1 ? 8 : cluster.members.every(memory => memory.pinned === true) ? 7 : 5.5
-            const clusterColor = cluster => cluster.members.length > 1
-              ? '#a5b4fc'
-              : (DASHBOARD_TYPE_COLORS[cluster.members[0].type] || DASHBOARD_TYPE_COLORS.other)
-            const badgeWidth = count => Math.max(24, 16 + String(count).length * 7)
-
-            const findClusterAtEvent = event => {
-              const svg = event && event.currentTarget
-              if (!svg || typeof svg.getBoundingClientRect !== 'function') return null
-              const rect = svg.getBoundingClientRect()
-              if (!rect || !rect.width || !rect.height) return null
-              const point = { x: ((event.clientX - rect.left) / rect.width) * DASH_GEOMETRY.width, y: ((event.clientY - rect.top) / rect.height) * DASH_GEOMETRY.height }
-              return findDashboardCluster(clusters, point, rect.width / DASH_GEOMETRY.width)
-            }
-
-            const handlePointerMove = event => {
-              if (!event || event.pointerType === 'touch') return
-              const cluster = findClusterAtEvent(event)
-              if (cluster) {
-                setHoverFromCluster(cluster, 'chart')
-                return
-              }
-              const rect = event.currentTarget.getBoundingClientRect()
-              const point = { x: ((event.clientX - rect.left) / rect.width) * DASH_GEOMETRY.width }
-              const position = Math.min(1, Math.max(0, (point.x - DASH_GEOMETRY.plotLeft) / plotWidth))
-              setDashboardHover({ kind: 'curve', position, weight: dashboardCurveWeight(position), source: 'chart' })
-            }
-
-            const handlePointerLeave = event => {
-              if (event && event.pointerType === 'touch') return
-              const current = dashHoverRef.current
-              if (current && current.source !== 'keyboard') setDashboardHover(null)
-            }
-
-            const handleChartClick = event => {
-              const cluster = findClusterAtEvent(event)
-              if (cluster) toggleDashSelection(cluster.memberIds)
-              else clearDashSelection()
-            }
-
-            const handleChartFocus = () => {
-              if (dashHoverRef.current || clusters.length === 0) return
-              dashKbPosRef.current = clusters[0].position
-              setHoverFromCluster(clusters[0], 'keyboard')
-            }
-
-            const handleChartBlur = () => {
-              dashKbPosRef.current = null
-              const current = dashHoverRef.current
-              if (current && current.source === 'keyboard') setDashboardHover(null)
-            }
-
-            const snapKeyboardHover = position => {
-              const x = DASH_GEOMETRY.plotLeft + position * plotWidth
-              let nearest = null
-              let nearestDistance = Infinity
-              clusters.forEach(cluster => {
-                const distance = Math.abs(cluster.x - x)
-                if (distance < nearestDistance) {
-                  nearest = cluster
-                  nearestDistance = distance
-                }
-              })
-              if (nearest && nearestDistance <= DASH_GEOMETRY.kbSnap) {
-                dashKbPosRef.current = nearest.position
-                setHoverFromCluster(nearest, 'keyboard')
-              } else {
-                setDashboardHover({ kind: 'curve', position, weight: dashboardCurveWeight(position), source: 'keyboard' })
-              }
-            }
-
-            const handleChartKeyDown = event => {
-              const key = event.key
-              const handled = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Enter', ' ', 'Escape']
-              if (!handled.includes(key)) return
-              event.preventDefault()
-              event.stopPropagation()
-              if (key === 'Escape') {
-                clearDashboardAll()
-                return
-              }
-              if (key === 'Enter' || key === ' ') {
-                const current = dashHoverRef.current
-                if (!current) return
-                if (current.kind === 'memory') toggleDashSelection([current.id])
-                else if (current.kind === 'cluster') toggleDashSelection(current.ids)
-                return
-              }
-              if (clusters.length === 0) return
-              let position = dashKbPosRef.current
-              if (position === null || position === undefined) {
-                const current = dashHoverRef.current
-                const currentCluster = dashboardClusterForHover(clusters, current)
-                if (currentCluster) position = currentCluster.position
-                else if (current && current.kind === 'curve') position = current.position
-                else position = 0
-              }
-              if (key === 'ArrowLeft' || key === 'ArrowRight') {
-                const step = event.shiftKey ? 0.05 : 0.01
-                position = Math.min(1, Math.max(0, position + (key === 'ArrowRight' ? step : -step)))
-                dashKbPosRef.current = position
-                snapKeyboardHover(position)
-              } else if (key === 'ArrowUp' || key === 'ArrowDown') {
-                const eps = 0.0008
-                const direction = key === 'ArrowDown' ? 1 : -1
-                let target
-                if (direction > 0) {
-                  target = clusters.find(cluster => cluster.position > position + eps) || clusters[clusters.length - 1]
-                } else {
-                  const reversed = clusters.slice().reverse()
-                  target = reversed.find(cluster => cluster.position < position - eps) || clusters[0]
-                }
-                dashKbPosRef.current = target.position
-                setHoverFromCluster(target, 'keyboard')
-              } else if (key === 'Home') {
-                const first = clusters[0]
-                dashKbPosRef.current = first.position
-                setHoverFromCluster(first, 'keyboard')
-              } else if (key === 'End') {
-                const last = clusters[clusters.length - 1]
-                dashKbPosRef.current = last.position
-                setHoverFromCluster(last, 'keyboard')
-              }
-            }
-
-            const wrapEl = dashWrapRef.current
-            const wrapWidth = wrapEl && wrapEl.clientWidth ? wrapEl.clientWidth : DASH_GEOMETRY.width
-            const scale = wrapWidth / DASH_GEOMETRY.width
-            let tip = null
-            const tipStyle = {}
-            let arrow = null
-            if (hover && hover.kind === 'curve') {
-              const anchor = {
-                x: (DASH_GEOMETRY.plotLeft + hover.position * plotWidth) * scale,
-                y: (DASH_GEOMETRY.plotTop + (1 - dashboardCurveWeight(hover.position)) * plotHeight) * scale,
-              }
-              const estW = 180
-              const estH = 66
-              const below = anchor.y - estH - 14 < 4
-              const left = Math.min(Math.max(anchor.x - estW / 2, 6), Math.max(6, wrapWidth - estW - 6))
-              tipStyle.left = Math.round(left)
-              tipStyle.top = Math.round(below ? anchor.y + 16 : Math.max(4, anchor.y - estH - 14))
-              tip = h('div', { key: 'tip-curve', ref: dashTooltipRef, className: 'dshm-dash-tip', role: 'status', style: tipStyle },
-                h('div', { className: 'dshm-dash-tip-time' }, tf('dashboardHoverTime', { time: formatDuration(hover.position * cycleMs) })),
-                h('div', { className: 'dshm-dash-tip-weight' }, tf('dashboardHoverWeight', { percent: Math.round(dashboardCurveWeight(hover.position) * 100) })),
-              )
-            } else if (hover && hoverCluster && hover.source !== 'list') {
-              const anchor = { x: hoverCluster.x * scale, y: hoverCluster.y * scale }
-              const multi = hoverCluster.members.length > 1
-              const estW = multi ? 260 : 244
-              const estH = multi ? 66 + Math.min(hoverCluster.members.length, DASHBOARD_TIP_MEMBERS) * 24 + (hoverCluster.members.length > DASHBOARD_TIP_MEMBERS ? 20 : 0) : 158
-              const below = anchor.y - estH - 14 < 4
-              const left = Math.min(Math.max(anchor.x - estW / 2, 6), Math.max(6, wrapWidth - estW - 6))
-              tipStyle.left = Math.round(left)
-              tipStyle.top = Math.round(below ? anchor.y + 16 : Math.max(4, anchor.y - estH - 14))
-              arrow = { left: Math.round(Math.min(Math.max(anchor.x - left - 5, 8), Math.max(8, estW - 18))), below }
-              const arrowNode = h('span', { key: 'tip-arrow', className: 'dshm-dash-arrow ' + (below ? 'dshm-dash-arrow--up' : 'dshm-dash-arrow--down'), style: below ? { left: arrow.left, top: -10 } : { left: arrow.left, bottom: -10 } })
-              if (multi) {
-                tip = h('div', { key: 'tip-cluster', ref: dashTooltipRef, className: 'dshm-dash-tip dshm-dash-tip--rich', role: 'status', style: tipStyle },
-                  arrowNode,
-                  h('div', { className: 'dshm-dash-tip-title' },
-                    h('span', { className: 'dshm-dash-tip-title-dot', 'aria-hidden': 'true' }),
-                    h('span', null, tf('dashboardClusterTitle', { count: hoverCluster.members.length })),
-                  ),
-                  hoverCluster.members.slice(0, DASHBOARD_TIP_MEMBERS).map(memory => {
-                    const color = DASHBOARD_TYPE_COLORS[memory.type] || DASHBOARD_TYPE_COLORS.other
-                    return h('div', { key: memory.id, className: 'dshm-dash-tip-row' },
-                      h('span', { className: 'dshm-dash-tip-row-dot', style: { background: color, color }, 'aria-hidden': 'true' }),
-                      h('span', { className: 'dshm-dash-tip-row-title' }, dashboardMemoryTitle(memory)),
-                      h('span', { className: 'dshm-dash-tip-row-val' }, memory.pinned === true ? t('dashboardPinnedShort') : `${Math.round((Number(memory.weight) || 0) * 100)}%`),
-                    )
-                  }),
-                  hoverCluster.members.length > DASHBOARD_TIP_MEMBERS && h('div', { className: 'dshm-dash-tip-more' }, tf('dashboardClusterMore', { count: hoverCluster.members.length - DASHBOARD_TIP_MEMBERS })),
-                  h('div', { className: 'dshm-dash-tip-foot' }, tf('dashboardClusterFoot', { count: hoverCluster.members.length })),
-                )
-              } else {
-                const memory = hoverCluster.members[0]
-                const percent = Math.round((Number(memory.weight) || 0) * 100)
-                const color = DASHBOARD_TYPE_COLORS[memory.type] || DASHBOARD_TYPE_COLORS.other
-                tip = h('div', { key: 'tip-memory', ref: dashTooltipRef, className: 'dshm-dash-tip dshm-dash-tip--rich', role: 'status', style: tipStyle },
-                  arrowNode,
-                  h('div', { className: 'dshm-dash-tip-title' },
-                    h('span', { className: 'dshm-dash-tip-row-dot', style: { background: color, color }, 'aria-hidden': 'true' }),
-                    h('span', null, dashboardMemoryTitle(memory)),
-                  ),
-                  h('div', { className: 'dshm-dash-tip-tags' },
-                    h('span', { className: 'dshm-dash-chip' }, dashboardTypeName(memory.type)),
-                    memory.pinned === true && h('span', { className: 'dshm-dash-chip dshm-dash-chip--pinned' }, t('dashboardPinned')),
-                  ),
-                  h('div', { className: 'dshm-dash-tip-line' }, h('span', { className: 'dshm-dash-tip-label' }, t('dashboardTipWeight')), h('span', { className: 'dshm-dash-tip-value' }, `${percent}%`)),
-                  h('div', { className: 'dshm-dash-tip-line' }, h('span', { className: 'dshm-dash-tip-label' }, t('dashboardTipRemaining')), h('span', { className: 'dshm-dash-tip-value' }, memory.pinned === true ? t('dashboardNeverForget') : formatDuration(Number(memory.remainingMs)))),
-                  h('div', { className: 'dshm-dash-tip-line' }, h('span', { className: 'dshm-dash-tip-label' }, t('dashboardTipUpdated')), h('span', { className: 'dshm-dash-tip-value' }, formatRelative(memory.updatedAt))),
-                  h('div', { className: 'dshm-dash-tip-foot' }, tf('dashboardTipPosition', { time: formatDuration((Number(memory.position) || 0) * cycleMs), percent: ((Number(memory.position) || 0) * 100).toFixed(1) })),
-                )
-              }
-            }
-
-            const xTicks = [0, 0.25, 0.5, 0.75, 1].map(position => {
-              const x = DASH_GEOMETRY.plotLeft + position * plotWidth
-              return h('text', {
-                key: `xtick-${position}`,
-                x,
-                y: DASH_GEOMETRY.plotBottom + 20,
-                textAnchor: position === 0 ? 'start' : position === 1 ? 'end' : 'middle',
-                fontSize: 10.5,
-                fill: '#94a3b8',
-              }, formatDuration(position * cycleMs))
-            })
-
-            const gridLines = [0, 0.25, 0.5, 0.75, 1].map(weight => {
-              const y = DASH_GEOMETRY.plotTop + (1 - weight) * plotHeight
-              return h('line', {
-                key: `grid-${weight}`,
-                x1: DASH_GEOMETRY.plotLeft,
-                x2: DASH_GEOMETRY.plotRight,
-                y1: y,
-                y2: y,
-                stroke: weight === 0 ? 'rgba(148,163,184,.30)' : 'rgba(148,163,184,.14)',
-                strokeWidth: 1,
-                strokeDasharray: weight === 0 || weight === 1 ? undefined : '4 5',
-              })
-            })
-
-            const yLabels = [1, 0.5, 0].map(weight => {
-              const y = DASH_GEOMETRY.plotTop + (1 - weight) * plotHeight + 4
-              return h('text', {
-                key: `ylabel-${weight}`,
-                x: 4,
-                y,
-                fontSize: 10.5,
-                fill: '#94a3b8',
-              }, `${Math.round(weight * 100)}%`)
-            })
-
-            const chart = h('div', { className: 'dshm-dash-chart-wrap', ref: dashWrapRef },
-              h('svg', {
-                viewBox: `0 0 ${DASH_GEOMETRY.width} ${DASH_GEOMETRY.height}`,
-                className: 'dshm-dash-chart',
-                ref: dashChartRef,
-                role: 'group',
-                tabIndex: 0,
-                'aria-label': t('dashboardCurveAria'),
-                onPointerMove: handlePointerMove,
-                onPointerLeave: handlePointerLeave,
-                onClick: handleChartClick,
-                onFocus: handleChartFocus,
-                onBlur: handleChartBlur,
-                onKeyDown: handleChartKeyDown,
+            const root = children => h('div', {
+              className: 'dshm-dash',
+              onClick: event => {
+                if (insideDashInteractive(event && event.target)) return
+                clearDashSelected()
               },
-                h('defs', null,
-                  h('linearGradient', { id: 'dshmDashStroke', x1: '0', y1: '0', x2: '1', y2: '0' },
-                    h('stop', { offset: '0%', stopColor: '#818cf8' }),
-                    h('stop', { offset: '50%', stopColor: '#22d3ee' }),
-                    h('stop', { offset: '100%', stopColor: '#34d399' }),
+            }, children)
+
+            // Step 1: pick a workspace. Cards mirror the prototype; the select
+            // in the hero stays in sync as a compact alternative.
+            if (!dashboardWorkspaceId || !selectedProject) {
+              if (dashboardWorkspaceId && dashboardError && !dashboardLoading) {
+                return root([
+                  hero,
+                  h('section', { key: 'err', className: 'dshm-dash-empty-state dshm-glass dshm-dash-panel' },
+                    h('div', null, dashboardError),
+                    h('button', { type: 'button', className: 'dshm-btn', onClick: () => setDashboardTick(value => value + 1) }, t('dashboardRefresh')),
                   ),
-                  h('linearGradient', { id: 'dshmDashFill', x1: '0', y1: '0', x2: '0', y2: '1' },
-                    h('stop', { offset: '0%', stopColor: '#6366f1', stopOpacity: 0.34 }),
-                    h('stop', { offset: '100%', stopColor: '#06b6d4', stopOpacity: 0.02 }),
-                  ),
-                ),
-                h('g', null, gridLines),
-                h('polygon', {
-                  points: `${DASH_GEOMETRY.plotLeft},${DASH_GEOMETRY.plotBottom} ${curvePoints.join(' ')} ${DASH_GEOMETRY.plotRight},${DASH_GEOMETRY.plotBottom}`,
-                  fill: 'url(#dshmDashFill)',
-                }),
-                h('polyline', {
-                  points: curvePoints.join(' '),
-                  className: 'dshm-dash-curve-line' + (dashEnter ? ' anim' : ''),
-                  stroke: 'url(#dshmDashStroke)',
-                }),
-                h('g', null, yLabels),
-                h('g', null, xTicks),
-                h('text', {
-                  x: DASH_GEOMETRY.plotLeft,
-                  y: DASH_GEOMETRY.height - 10,
-                  fontSize: 11,
-                  fill: '#64748b',
-                }, t('dashboardCurveStart')),
-                h('text', {
-                  x: DASH_GEOMETRY.plotRight,
-                  y: DASH_GEOMETRY.height - 10,
-                  fontSize: 11,
-                  fill: '#64748b',
-                  textAnchor: 'end',
-                }, t('dashboardCurveEnd')),
-                h('g', null, clusters.map(cluster => {
-                  const multi = cluster.members.length > 1
-                  const pinned = !multi && cluster.members.every(memory => memory.pinned === true)
-                  const radius = clusterRadius(cluster)
-                  const color = clusterColor(cluster)
-                  const isHover = hoverCluster !== null && hoverCluster.id === cluster.id && hover !== null && hover.source !== 'list'
-                  const isSelected = selectedClusters.some(candidate => candidate.id === cluster.id)
-                  return h('g', {
-                    key: cluster.id,
-                    className: 'dshm-dash-cluster' + (multi ? ' is-multi' : '') + (isHover ? ' is-hover' : '') + (isSelected ? ' is-selected' : ''),
-                    style: { '--dshm-accent': color },
-                  },
-                    pinned && h('circle', {
-                      cx: cluster.x.toFixed(2),
-                      cy: cluster.y.toFixed(2),
-                      r: 11,
-                      fill: 'none',
-                      stroke: 'rgba(251,191,36,.5)',
-                      strokeWidth: 1.2,
-                    }),
-                    h('circle', {
-                      cx: cluster.x.toFixed(2),
-                      cy: cluster.y.toFixed(2),
-                      r: radius,
-                      fill: color,
-                      stroke: 'rgba(8,15,30,.92)',
-                      strokeWidth: 1.5,
-                      className: 'dshm-dash-dot' + (dashEnter ? ' anim' : ''),
-                    }),
-                    multi && h('g', {
-                      className: 'dshm-dash-cluster-badge',
-                      transform: `translate(${(cluster.x + 6).toFixed(2)},${(cluster.y - 24).toFixed(2)})`,
+                ])
+              }
+              if (dashboardWorkspaceId) {
+                return root([
+                  hero,
+                  h('section', { key: 'loading', className: 'dshm-dash-empty-state dshm-glass dshm-dash-panel' }, t('dashboardLoading')),
+                ])
+              }
+              if (!Array.isArray(allWorkspaces) || allWorkspaces.length === 0) {
+                return root([
+                  hero,
+                  h('section', { key: 'none', className: 'dshm-dash-empty-state dshm-glass dshm-dash-panel' }, t('dashboardNoWorkspaces')),
+                ])
+              }
+              return root([
+                hero,
+                h('div', { key: 'picker', className: 'dshm-ws-pick' },
+                  allWorkspaces.map(item => h('button', {
+                    key: item.id,
+                    type: 'button',
+                    className: 'dshm-ws-card dshm-glass dshm-lift',
+                    onClick: () => {
+                      setDashboardWorkspaceId(item.id)
+                      setDashSelectedId('')
+                      setDashboardHoverState(null)
                     },
-                      h('rect', { width: badgeWidth(cluster.members.length), height: 15, rx: 7.5 }),
-                      h('text', { x: badgeWidth(cluster.members.length) / 2, y: 10.5 }, `×${cluster.members.length}`),
+                  },
+                    h('span', { className: 'dshm-ws-icon', 'aria-hidden': 'true' }, '✦'),
+                    h('span', { className: 'dshm-ws-name' }, workspaceDisplayName(item)),
+                    h('span', { className: 'dshm-ws-path' }, item.path || t('dashboardNoPath')),
+                    h('span', { className: 'dshm-ws-desc' }, item.detached === true ? t('dashboardDetachedDesc') : t('dashboardWsDesc')),
+                    h('span', { className: 'dshm-ws-chips' },
+                      h('span', { className: 'dshm-dash-chip' }, tf('dashboardWsActive', { count: Number(item.activeCount) || 0 })),
+                      h('span', { className: 'dshm-dash-chip' }, tf('dashboardWsPinned', { count: Number(item.pinnedCount) || 0 })),
+                      h('span', { className: 'dshm-dash-chip dshm-dash-chip--archived' }, tf('dashboardWsArchived', { count: Number(item.archivedCount) || 0 })),
                     ),
-                  )
-                })),
-                selectedClusters.length > 0 && h('g', { 'pointer-events': 'none' }, selectedClusters.map(cluster => h('circle', {
-                  key: `sel-${cluster.id}`,
-                  cx: cluster.x.toFixed(2),
-                  cy: cluster.y.toFixed(2),
-                  r: clusterRadius(cluster) + 6.5,
-                  className: 'dshm-dash-sel-ring',
-                  fill: 'rgba(99,102,241,.10)',
-                  stroke: 'rgba(165,180,252,.95)',
-                  strokeWidth: 1.6,
-                }))),
-                hover && hover.kind === 'curve' && h('g', { 'pointer-events': 'none', key: 'hover-curve' },
-                  h('line', {
-                    x1: (DASH_GEOMETRY.plotLeft + hover.position * plotWidth).toFixed(2),
-                    x2: (DASH_GEOMETRY.plotLeft + hover.position * plotWidth).toFixed(2),
-                    y1: DASH_GEOMETRY.plotTop,
-                    y2: DASH_GEOMETRY.plotBottom,
-                    className: 'dshm-dash-hover-line',
-                  }),
-                  h('line', {
-                    x1: DASH_GEOMETRY.plotLeft,
-                    x2: (DASH_GEOMETRY.plotLeft + hover.position * plotWidth).toFixed(2),
-                    y1: (DASH_GEOMETRY.plotTop + (1 - dashboardCurveWeight(hover.position)) * plotHeight).toFixed(2),
-                    y2: (DASH_GEOMETRY.plotTop + (1 - dashboardCurveWeight(hover.position)) * plotHeight).toFixed(2),
-                    className: 'dshm-dash-hover-line',
-                  }),
-                  h('circle', {
-                    cx: (DASH_GEOMETRY.plotLeft + hover.position * plotWidth).toFixed(2),
-                    cy: (DASH_GEOMETRY.plotTop + (1 - dashboardCurveWeight(hover.position)) * plotHeight).toFixed(2),
-                    r: 5,
-                    fill: '#ecfeff',
-                    stroke: '#22d3ee',
-                    strokeWidth: 2,
-                    className: 'dshm-dash-hover-dot',
-                  }),
+                    h('span', { className: 'dshm-ws-go' }, t('dashboardEnterTopology')),
+                  )),
                 ),
-                hover && hover.kind !== 'curve' && hoverCluster && h('g', { 'pointer-events': 'none', key: 'hover-cluster' },
-                  h('circle', {
-                    cx: hoverCluster.x.toFixed(2),
-                    cy: hoverCluster.y.toFixed(2),
-                    r: clusterRadius(hoverCluster) + 5.5,
-                    className: 'dshm-dash-hover-ring',
-                    fill: 'rgba(34,211,238,.10)',
-                    stroke: 'rgba(103,232,249,.9)',
-                    strokeWidth: 1.6,
-                  }),
-                  hover.source !== 'list' && h('g', null,
-                    h('line', {
-                      x1: hoverCluster.x.toFixed(2),
-                      x2: hoverCluster.x.toFixed(2),
-                      y1: DASH_GEOMETRY.plotTop,
-                      y2: DASH_GEOMETRY.plotBottom,
-                      className: 'dshm-dash-hover-line',
-                    }),
-                    h('line', {
-                      x1: DASH_GEOMETRY.plotLeft,
-                      x2: hoverCluster.x.toFixed(2),
-                      y1: hoverCluster.y.toFixed(2),
-                      y2: hoverCluster.y.toFixed(2),
-                      className: 'dshm-dash-hover-line',
-                    }),
-                  ),
+                h('p', { key: 'hint', className: 'dshm-dash-note dshm-ws-hint' }, t('dashboardPickerHint')),
+              ])
+            }
+
+            // Step 2: workspace selected but empty.
+            if (activeMemories.length === 0) {
+              return root([
+                hero,
+                h('section', { key: 'empty', className: 'dshm-dash-empty-state dshm-glass dshm-dash-panel' },
+                  h('span', { className: 'dshm-detail-empty-icon', 'aria-hidden': 'true' }, '✦'),
+                  h('div', null, tf('dashboardWorkspaceEmpty', { name: wsName })),
+                  h('p', { className: 'dshm-dash-note' }, t('dashboardEmptyWorkspaceHint')),
+                  h('button', { type: 'button', className: 'dshm-btn', onClick: () => setDashboardWorkspaceId('') }, t('dashboardBackToWorkspaces')),
+                ),
+              ])
+            }
+
+            const stats = h('div', { key: 'stats', className: 'dshm-dash-stats' },
+              h('div', { className: 'dshm-dash-stat dshm-glass dshm-lift dshm-dash-stat--violet' },
+                h('div', { className: 'dshm-dash-stat-value' }, String(activeMemories.length)),
+                h('div', { className: 'dshm-dash-stat-label' }, t('dashboardSummaryActive')),
+              ),
+              h('div', { className: 'dshm-dash-stat dshm-glass dshm-lift dshm-dash-stat--cyan' },
+                h('div', { className: 'dshm-dash-stat-value' }, averageWeight !== null && averageWeight !== undefined ? formatDashboardPercent(averageWeight) : '—'),
+                h('div', { className: 'dshm-dash-stat-label' }, t('dashboardSummaryAverage')),
+              ),
+              h('div', { className: 'dshm-dash-stat dshm-glass dshm-lift dshm-dash-stat--emerald' },
+                h('div', { className: 'dshm-dash-stat-value' }, String(pinnedCount)),
+                h('div', { className: 'dshm-dash-stat-label' }, t('dashboardSummaryPinned')),
+              ),
+              h('div', { className: 'dshm-dash-stat dshm-glass dshm-lift dshm-dash-stat--amber' },
+                h('div', { className: 'dshm-dash-stat-value' }, String(archivedCount)),
+                h('div', { className: 'dshm-dash-stat-label' }, t('dashboardSummaryArchived')),
+              ),
+            )
+
+            const legend = h('div', { className: 'dshm-dash-legend' },
+              topo.arms.map(arm => h('span', { key: 'legend-' + arm.key, className: 'dshm-dash-legend-item' },
+                h('span', { className: 'dshm-dash-legend-dot', style: { background: arm.color, color: arm.color } }),
+                dashboardSessionLabel(arm.key),
+              )),
+              h('span', { className: 'dshm-dash-legend-item' },
+                h('span', { className: 'dshm-dash-legend-dot', style: { background: '#fbbf24', color: '#fbbf24' } }),
+                t('dashboardLegendPinned'),
+              ),
+              h('span', { className: 'dshm-dash-legend-item' },
+                h('span', { className: 'dshm-dash-legend-ring' }),
+                t('dashboardLegendCenter'),
+              ),
+            )
+
+            const topoPanel = h('section', { key: 'topo', className: 'dshm-dash-panel dshm-glass' },
+              h('div', { className: 'dshm-dash-panel-head' },
+                h('h4', { className: 'dshm-dash-panel-title' }, t('dashboardTopoHeading')),
+                h('span', { className: 'dshm-dash-chip' }, tf('dashboardTopoSummary', { sessions: topo.sessionCount, count: activeMemories.length })),
+              ),
+              h('div', { className: 'dshm-topo-wrap' },
+                renderTopologySvg(topo, selectedId, wsName, wsPath),
+                renderTooltip(tooltipNode, wsName),
+              ),
+              legend,
+              h('p', { className: 'dshm-dash-note' }, t('dashboardTopoNote')),
+            )
+
+            const detailPanel = h('section', { key: 'detail', className: 'dshm-dash-panel dshm-dash-detail dshm-glass' },
+              h('div', { className: 'dshm-detail-head' },
+                h('h4', { className: 'dshm-dash-panel-title' }, t('dashboardCurveHeading')),
+                selectedMemory
+                  ? h('button', {
+                    type: 'button',
+                    className: 'dshm-detail-close',
+                    'aria-label': t('dashboardDetailClose'),
+                    onClick: () => {
+                      setDashSelectedId('')
+                      setDashboardHoverState(null)
+                    },
+                  }, '×')
+                  : null,
+              ),
+              selectedMemory
+                ? renderDetail(selectedMemory, cycleMs)
+                : h('div', { className: 'dshm-detail-empty' },
+                  h('span', { className: 'dshm-detail-empty-icon', 'aria-hidden': 'true' }, '✦'),
+                  h('div', null, t('dashboardDetailEmpty')),
+                  h('span', { className: 'dshm-detail-empty-hint' }, t('dashboardDetailEmptyHint')),
+                ),
+            )
+
+            const visible = visibleDashboardMemories(activeMemories, {
+              search: dashSearch,
+              typeFilter: dashType,
+              pinnedOnly: dashPinned,
+              sort: dashSort,
+            })
+            const filtered = dashSearch.trim() !== '' || dashType !== 'all' || dashPinned === true
+            const typeChips = [['all', t('dashboardFilterAll')], ['project', t('typeProject')], ['reference', t('typeReference')], ['feedback', t('typeFeedback')], ['other', t('dashboardTypeOther')]]
+            const listPanel = h('section', { key: 'list', className: 'dshm-dash-panel dshm-dash-list-panel dshm-glass' },
+              h('div', { className: 'dshm-dash-list-head' },
+                h('div', { className: 'dshm-dash-list-title-row' },
+                  h('h4', { className: 'dshm-dash-panel-title' }, tf('dashboardListHeading', { count: activeMemories.length })),
+                  h('span', { className: 'dshm-dash-chip' }, tf('dashboardCounts', {
+                    active: activeMemories.length,
+                    archived: archivedCount,
+                    pinned: pinnedCount,
+                    avg: averageWeight !== null && averageWeight !== undefined ? formatDashboardPercent(averageWeight) : '—',
+                  })),
                 ),
               ),
-              tip,
-            )
-
-            const typeChips = ['all', 'project', 'reference', 'feedback'].concat(hasOtherType ? ['other'] : [])
-            const chipLabel = type => type === 'all' ? t('dashboardFilterAll') : dashboardTypeName(type)
-
-            const statCard = (label, value, tone) => h('div', { className: `dshm-dash-stat dshm-dash-stat--${tone}` },
-              h('div', { className: 'dshm-dash-stat-value' }, value),
-              h('div', { className: 'dshm-dash-stat-label' }, label),
-            )
-
-            const legendDot = (color, label) => h('span', { className: 'dshm-dash-legend-item', key: label },
-              h('span', { className: 'dshm-dash-legend-dot', style: { background: color, color }, 'aria-hidden': 'true' }),
-              label,
-            )
-
-            const selectionBar = selectedIds.length > 0 && h('div', { className: 'dshm-dash-selbar' },
-              h('span', { className: 'dshm-dash-selbar-text' },
-                h('span', { className: 'dshm-dash-selbar-dot', 'aria-hidden': 'true' }),
-                selectedIds.length === 1
-                  ? tf('dashboardSelectedOne', { title: (memories.find(memory => memory.id === selectedIds[0]) || { title: selectedIds[0] }).title })
-                  : tf('dashboardSelectedMany', { count: selectedIds.length }),
-                h('span', null, t('dashboardSelectionHint')),
+              h('div', { className: 'dshm-dash-search-row' },
+                h('div', { className: 'dshm-dash-search' },
+                  h('span', { className: 'dshm-dash-search-icon', 'aria-hidden': 'true' }, '⌕'),
+                  h('input', {
+                    id: 'dash-search',
+                    type: 'search',
+                    className: 'dshm-dash-search-input',
+                    placeholder: t('dashboardSearchPlaceholder'),
+                    value: dashSearch,
+                    onChange: event => setDashSearch(event.target.value),
+                  }),
+                ),
+                h('select', {
+                  className: 'dshm-dash-sort',
+                  style: selectStyle,
+                  'aria-label': t('dashboardSortAria'),
+                  value: dashSort,
+                  onChange: event => setDashSort(event.target.value),
+                },
+                  h('option', { value: 'urgency', style: optionStyle }, t('dashboardSortUrgency')),
+                  h('option', { value: 'weightDesc', style: optionStyle }, t('dashboardSortWeight')),
+                  h('option', { value: 'updated', style: optionStyle }, t('dashboardSortUpdated')),
+                  h('option', { value: 'title', style: optionStyle }, t('dashboardSortTitle')),
+                ),
               ),
-              h('button', { type: 'button', className: 'dshm-dash-selbar-cancel', onClick: clearDashSelection }, t('dashboardSelectionCancel')),
+              h('div', { className: 'dshm-dash-chips' },
+                typeChips.map(pair => h('button', {
+                  key: pair[0],
+                  type: 'button',
+                  className: 'dshm-dash-chipbtn' + (dashType === pair[0] ? ' is-active' : ''),
+                  onClick: () => setDashType(pair[0]),
+                }, pair[1])),
+                h('button', {
+                  type: 'button',
+                  className: 'dshm-dash-chipbtn dshm-dash-chipbtn--pinned' + (dashPinned === true ? ' is-active' : ''),
+                  onClick: () => setDashPinned(previous => !previous),
+                }, '★ ' + t('dashboardFilterPinned')),
+              ),
+              filtered ? h('div', { className: 'dshm-dash-filter-info' },
+                h('span', null, tf('dashboardFilterInfo', { visible: visible.length, total: activeMemories.length })),
+                h('button', {
+                  type: 'button',
+                  className: 'dshm-dash-linkbtn',
+                  onClick: () => {
+                    setDashSearch('')
+                    setDashType('all')
+                    setDashPinned(false)
+                  },
+                }, t('dashboardFilterClear')),
+              ) : null,
+              h('div', { className: 'dshm-dash-memory-list', ref: dashListRef },
+                visible.length === 0
+                  ? h('div', { className: 'dshm-dash-empty-list' }, t('dashboardNoMatch'))
+                  : visible.map(memory => {
+                    const id = String(memory.id)
+                    const node = topoNodes.get(id)
+                    const typeKey = DASH_KNOWN_TYPES.includes(memory.type) ? memory.type : 'other'
+                    const accent = node ? node.arm.color : DASHBOARD_TYPE_COLORS[typeKey]
+                    const percentText = formatDashboardPercent(memory.weight).replace('%', '')
+                    const percentNumber = Math.max(0, Math.min(100, (Number(memory.weight) || 0) * 100))
+                    return h('div', {
+                      key: id,
+                      className: 'dshm-dash-memory'
+                        + (selectedId === id ? ' is-selected' : '')
+                        + (dashHover && String(dashHover.id) === id ? ' is-hover' : ''),
+                      role: 'button',
+                      tabIndex: 0,
+                      'data-dash-keep': '1',
+                      'data-memory': id,
+                      style: { '--dshm-accent': accent },
+                      onClick: event => {
+                        if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+                        toggleDashSelected(id)
+                      },
+                      onKeyDown: event => {
+                        if (!event || (event.key !== 'Enter' && event.key !== ' ')) return
+                        if (typeof event.preventDefault === 'function') event.preventDefault()
+                        if (typeof event.stopPropagation === 'function') event.stopPropagation()
+                        toggleDashSelected(id)
+                      },
+                      onMouseEnter: () => setDashHover(id, 'list'),
+                      onMouseLeave: () => setDashHover('', ''),
+                    },
+                      h('div', { className: 'dshm-dash-memory-title-row' },
+                        h('span', { className: 'dshm-dash-memory-title' }, memory.title),
+                        h('span', { className: 'dshm-dash-chip' }, dashboardTypeName(memory.type)),
+                        memory.pinned === true ? h('span', { className: 'dshm-dash-chip dshm-dash-chip--pinned' }, t('dashboardPinnedShort')) : null,
+                      ),
+                      h('div', { className: 'dshm-dash-memory-meta' },
+                        h('span', { className: 'dshm-dash-weight' }, tf('dashboardWeight', { percent: percentText })),
+                        h('span', null, '· ' + (memory.pinned === true ? t('dashboardNeverForget') : tf('dashboardRemaining', { remaining: formatDuration(Number(memory.remainingMs)) }))),
+                        h('span', { className: 'dshm-dash-session' }, '· ' + dashboardSessionLabel(node ? node.arm.key : dashboardSessionShort(memory.originSessionId))),
+                      ),
+                      h('div', { className: 'dshm-dash-meter' },
+                        h('div', { className: 'dshm-dash-meter-fill', style: { width: `${percentNumber}%` } }),
+                      ),
+                    )
+                  }),
+              ),
+              archivedCount > 0 ? h('p', { className: 'dshm-dash-note' }, tf('dashboardArchivedNote', { count: archivedCount })) : null,
             )
 
-            return h('div', { className: 'dshm-dash' },
+            return root([
               hero,
-              dashboardError && h('div', { className: 'dshm-dash-error' }, dashboardError),
-              h('div', { className: 'dshm-dash-stats' },
-                statCard(t('dashboardSummaryActive'), totalActive, 'violet'),
-                statCard(t('dashboardSummaryAverage'), averageWeight === null ? '—' : `${Math.round(averageWeight * 100)}%`, 'cyan'),
-                statCard(t('dashboardSummaryPinned'), totalPinned, 'amber'),
-                statCard(t('dashboardSummaryArchived'), archivedCount, 'emerald'),
-              ),
-              h('div', { className: 'dshm-dash-grid' },
-                h('section', { className: 'dshm-dash-panel' },
-                  h('div', { className: 'dshm-dash-panel-head' },
-                    h('h4', { className: 'dshm-dash-panel-title' }, t('dashboardCurveHeading')),
-                    h('span', { className: 'dshm-dash-chip' },
-                      tf('dashboardCounts', {
-                        active: totalActive,
-                        archived: archivedCount,
-                        pinned: totalPinned,
-                        avg: averageWeight === null ? '—' : `${Math.round(averageWeight * 100)}%`,
-                      }),
-                    ),
-                  ),
-                  chart,
-                  selectionBar,
-                  h('p', { className: 'dshm-dash-note' }, t('dashboardCurveNote')),
-                  h('div', { className: 'dshm-dash-legend' },
-                    h('span', { className: 'dshm-dash-chip' }, dashboardTypeName('project')),
-                    h('span', { className: 'dshm-dash-chip' }, dashboardTypeName('reference')),
-                    h('span', { className: 'dshm-dash-chip' }, dashboardTypeName('feedback')),
-                    h('span', { className: 'dshm-dash-chip dshm-dash-chip--pinned' }, t('dashboardPinned')),
-                  ),
-                ),
-                h('section', { className: 'dshm-dash-panel' },
-                  h('div', { className: 'dshm-dash-project' },
-                    h('span', { className: 'dshm-dash-project-name' }, workspaceDisplayName(selectedProject)),
-                    selectedProject.path && h('span', { className: 'dshm-dash-project-path' }, selectedProject.path),
-                  ),
-                  h('div', { className: 'dshm-dash-list-head' },
-                    h('h4', { className: 'dshm-dash-panel-title' }, tf('dashboardListHeading', { count: totalActive })),
-                    h('span', { className: 'dshm-dash-chip dshm-dash-chip--small' },
-                      tf('dashboardCounts', {
-                        active: totalActive,
-                        archived: archivedCount,
-                        pinned: totalPinned,
-                        avg: averageWeight === null ? '—' : `${Math.round(averageWeight * 100)}%`,
-                      }),
-                    ),
-                  ),
-                  h('div', { className: 'dshm-dash-search-row' },
-                    h('div', { className: 'dshm-dash-search' },
-                      h('span', { className: 'dshm-dash-search-icon', 'aria-hidden': 'true' }, '⌕'),
-                      h('input', {
-                        type: 'search',
-                        className: 'dshm-dash-search-input',
-                        value: dashSearch,
-                        placeholder: t('dashboardSearchPlaceholder'),
-                        'aria-label': t('dashboardSearchPlaceholder'),
-                        onChange: event => {
-                          setDashSearch(event.target.value)
-                          if (dashListRef.current) dashListRef.current.scrollTop = 0
-                        },
-                      }),
-                    ),
-                    h(WorkspacePicker, {
-                      id: 'dshm-dash-sort',
-                      className: 'dshm-dash-sort',
-                      items: [
-                        { id: 'urgency', title: t('dashboardSortUrgency') },
-                        { id: 'weightDesc', title: t('dashboardSortWeight') },
-                        { id: 'updated', title: t('dashboardSortUpdated') },
-                        { id: 'title', title: t('dashboardSortTitle') },
-                      ],
-                      value: dashSort,
-                      ariaLabel: t('dashboardSortAria'),
-                      toggleLabel: t('workspacePickerToggle'),
-                      placeholder: t('dashboardSortUrgency'),
-                      onChange: nextSort => {
-                        setDashSort(nextSort || 'urgency')
-                        if (dashListRef.current) dashListRef.current.scrollTop = 0
-                      },
-                    }),
-                  ),
-                  h('div', { className: 'dshm-dash-chips' },
-                    typeChips.map(type => {
-                      const count = type === 'all'
-                        ? memories.length
-                        : memories.filter(memory => type === 'other' ? !DASH_KNOWN_TYPES.includes(memory.type) : memory.type === type).length
-                      return h('button', {
-                        key: type,
-                        type: 'button',
-                        className: 'dshm-dash-chipbtn' + (dashType === type ? ' is-active' : ''),
-                        'aria-pressed': dashType === type ? 'true' : 'false',
-                        onClick: () => {
-                          setDashType(type)
-                          if (dashListRef.current) dashListRef.current.scrollTop = 0
-                        },
-                      }, `${chipLabel(type)} ${count}`)
-                    }),
-                    h('button', {
-                      type: 'button',
-                      className: 'dshm-dash-chipbtn dshm-dash-chipbtn--pinned' + (dashPinned ? ' is-active' : ''),
-                      'aria-pressed': dashPinned ? 'true' : 'false',
-                      onClick: () => {
-                        setDashPinned(value => !value)
-                        if (dashListRef.current) dashListRef.current.scrollTop = 0
-                      },
-                    }, `★ ${t('dashboardFilterPinned')}`),
-                  ),
-                  hasFilter && h('div', { className: 'dshm-dash-filter-info' },
-                    h('span', null, tf('dashboardFilterInfo', { visible: visible.length, total: memories.length })),
-                    h('button', {
-                      type: 'button',
-                      className: 'dshm-dash-linkbtn',
-                      onClick: () => {
-                        setDashSearch('')
-                        setDashType('all')
-                        setDashPinned(false)
-                        if (dashListRef.current) dashListRef.current.scrollTop = 0
-                      },
-                    }, t('dashboardFilterClear')),
-                  ),
-                  h('div', { className: 'dshm-dash-memory-list', ref: dashListRef },
-                    visible.length === 0
-                      ? h('div', { className: 'dshm-dash-empty-list' },
-                          memories.length === 0 ? t('dashboardNoMemories') : t('dashboardNoMatch'),
-                          memories.length > 0 && hasFilter && h('div', { style: { marginTop: 8 } },
-                            h('button', {
-                              type: 'button',
-                              className: 'dshm-dash-linkbtn',
-                              onClick: () => {
-                                setDashSearch('')
-                                setDashType('all')
-                                setDashPinned(false)
-                              },
-                            }, t('dashboardFilterClear')),
-                          ),
-                        )
-                      : visible.map((memory, index) => {
-                          const percent = Math.round((Number(memory.weight) || 0) * 100)
-                          const color = DASHBOARD_TYPE_COLORS[memory.type] || DASHBOARD_TYPE_COLORS.other
-                          const isSelected = selectedSet.has(memory.id)
-                          const isHover = hoverIds.includes(memory.id)
-                          return h('div', {
-                            key: memory.id,
-                            role: 'button',
-                            tabIndex: 0,
-                            'aria-pressed': isSelected ? 'true' : 'false',
-                            className: 'dshm-dash-memory' + (isSelected ? ' is-selected' : '') + (isHover ? ' is-hover' : ''),
-                            style: { '--dshm-accent': color, animationDelay: `${Math.min(index, 8) * 0.045}s` },
-                            onClick: () => toggleDashSelection([memory.id]),
-                            onKeyDown: event => {
-                              if (event.key === 'Enter' || event.key === ' ') {
-                                event.preventDefault()
-                                toggleDashSelection([memory.id])
-                              }
-                            },
-                            onMouseEnter: () => setDashboardHover({ kind: 'memory', id: memory.id, source: 'list' }),
-                            onMouseLeave: () => {
-                              const current = dashHoverRef.current
-                              if (current && current.source === 'list' && current.kind === 'memory' && current.id === memory.id) setDashboardHover(null)
-                            },
-                            onFocus: () => setDashboardHover({ kind: 'memory', id: memory.id, source: 'list' }),
-                            onBlur: () => {
-                              const current = dashHoverRef.current
-                              if (current && current.source === 'list' && current.kind === 'memory' && current.id === memory.id) setDashboardHover(null)
-                            },
-                          },
-                            h('div', { className: 'dshm-dash-memory-title-row' },
-                              h('span', { className: 'dshm-dash-memory-title' }, memory.title),
-                              h('span', { className: 'dshm-dash-chip dshm-dash-chip--small' }, dashboardTypeName(memory.type)),
-                              memory.pinned === true && h('span', { className: 'dshm-dash-chip dshm-dash-chip--pinned dshm-dash-chip--small' }, t('dashboardPinnedShort')),
-                            ),
-                            h('div', { className: 'dshm-dash-meter' },
-                              h('div', { className: 'dshm-dash-meter-fill', style: { width: `${Math.max(0, Math.min(100, percent))}%` } }),
-                            ),
-                            h('div', { className: 'dshm-dash-memory-meta' },
-                              h('span', { className: 'dshm-dash-weight' }, tf('dashboardWeight', { percent })),
-                              memory.pinned === true
-                                ? `· ${t('dashboardNeverForget')}`
-                                : `· ${tf('dashboardRemaining', { remaining: formatDuration(Number(memory.remainingMs)) })}`,
-                            ),
-                          )
-                        }),
-                  ),
-                  archivedCount > 0 && h('p', { className: 'dshm-dash-note' }, tf('dashboardArchivedNote', { count: archivedCount })),
-                ),
-              ),
-            )
+              stats,
+              h('div', { key: 'grid', className: 'dshm-dash-grid' }, topoPanel, detailPanel),
+              listPanel,
+            ])
           }
 
           return h('div', { style: s.page },
@@ -3282,7 +3283,6 @@ window.__ModuleLoader__.load({
                   type: 'button',
                   style: { ...s.button, ...(view === 'dashboard' ? s.dashboardButtonActive : {}) },
                   onClick: () => {
-                    setCurveHover(null)
                     setView(previous => previous === 'dashboard' ? 'settings' : 'dashboard')
                   },
                 }, t(view === 'dashboard' ? 'dashboardBack' : 'dashboardOpen')),

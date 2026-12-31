@@ -5,26 +5,21 @@ import { loadClient } from './helpers/client-harness.mjs'
 
 const client = loadClient()
 const {
-  DASH_GEOMETRY,
+  DASH_TOPO,
   dashboardCurveWeight,
-  buildDashboardClusters,
+  formatDashboardPercent,
+  shortMemoryTitle,
+  buildDashboardTopology,
+  dashboardNodeLabel,
+  dashboardSessionShort,
   dashboardMemoryTitle,
   dashboardUpdatedMs,
   visibleDashboardMemories,
-  pruneDashboardHover,
-  pruneDashboardSelection,
-  toggleDashboardSelection,
-  dashboardHoverSig,
-  dashboardClusterForHover,
-  findDashboardCluster,
   dashboardRelativeParts,
   dictionaries,
   DASHBOARD_CSS,
 } = client.__test
 
-const plotWidth = DASH_GEOMETRY.plotRight - DASH_GEOMETRY.plotLeft
-const plotHeight = DASH_GEOMETRY.plotBottom - DASH_GEOMETRY.plotTop
-const positionFor = pixel => (pixel - DASH_GEOMETRY.plotLeft) / plotWidth
 const approximate = (actual, expected, epsilon = 1e-9) => assert.ok(Math.abs(actual - expected) <= epsilon, `${actual} should be within ${epsilon} of ${expected}`)
 
 const sampleMemories = [
@@ -37,25 +32,57 @@ const sampleMemories = [
 ]
 const ids = list => list.map(item => item.id)
 
-describe('forgetting curve helpers', () => {
-  test('curve weight starts at 100%, ends at 0% and never increases', () => {
+describe('power-law forgetting curve helpers', () => {
+  test('curve weight starts at 100%, keeps a 5% residual at the end and never increases', () => {
     assert.equal(dashboardCurveWeight(0), 1)
-    assert.equal(dashboardCurveWeight(1), 0)
-    assert.equal(dashboardCurveWeight(0.5), dashboardCurveWeight(0.5))
+    assert.equal(dashboardCurveWeight(1), 0.05)
     let previous = 1
     for (let step = 1; step <= 100; step += 1) {
       const weight = dashboardCurveWeight(step / 100)
       assert.ok(weight <= previous + 1e-12, 'curve must be monotonically decreasing')
-      assert.ok(weight >= 0 && weight <= 1)
+      assert.ok(weight >= 0.05 - 1e-12 && weight <= 1)
       previous = weight
     }
     assert.equal(dashboardCurveWeight('0.25'), dashboardCurveWeight(0.25))
     assert.equal(dashboardCurveWeight(-1), 1)
-    assert.equal(dashboardCurveWeight(2), 0)
+    assert.equal(dashboardCurveWeight(2), 0.05)
     assert.equal(dashboardCurveWeight(undefined), 1)
-    approximate(dashboardCurveWeight(0.5), (Math.exp(-2.5) - Math.exp(-5)) / (1 - Math.exp(-5)))
+    assert.equal(dashboardCurveWeight(Number.NaN), 1)
+    // 1 / (1 + 19 * position): exactly 50% at position 1/19.
+    approximate(dashboardCurveWeight(0.5), 1 / 10.5)
+    approximate(dashboardCurveWeight(1 / 19), 0.5)
+    assert.equal(dashboardCurveWeight(1), 1 / (1 + 19))
   })
 
+  test('weight formatting truncates to one decimal below 10% and rounds to integer otherwise', () => {
+    assert.equal(formatDashboardPercent(1), '100%')
+    assert.equal(formatDashboardPercent(0.586), '59%')
+    assert.equal(formatDashboardPercent(0.599), '60%')
+    assert.equal(formatDashboardPercent(0.1), '10%')
+    assert.equal(formatDashboardPercent(0.0999), '9.9%')
+    assert.equal(formatDashboardPercent(0.096), '9.6%')
+    assert.equal(formatDashboardPercent(0.05), '5.0%')
+    assert.equal(formatDashboardPercent(0.0500001), '5.0%')
+    assert.equal(formatDashboardPercent(0.05 + 1e-9), '5.0%')
+    assert.equal(formatDashboardPercent(0), '0%')
+    assert.equal(formatDashboardPercent(-1), '0%')
+    assert.equal(formatDashboardPercent(undefined), '0%')
+  })
+
+  test('node labels are shortened to a bounded width', () => {
+    assert.equal(shortMemoryTitle('短标题'), '短标题')
+    assert.equal(shortMemoryTitle('一二三四五六七八九十'), '一二三四五六七八九十')
+    assert.equal(shortMemoryTitle('一二三四五六七八九十甲'), '一二三四五六七八九…')
+    assert.equal(shortMemoryTitle('这是一个超过十个字的记忆标题'), '这是一个超过十个字…')
+    assert.equal(shortMemoryTitle('abcdefghijkl', 6), 'abcde…')
+    assert.equal(shortMemoryTitle('', 6), '')
+    assert.equal(shortMemoryTitle(null), '')
+    assert.equal(shortMemoryTitle('  前后空白  '), '前后空白')
+    assert.equal(shortMemoryTitle('一二三四五六七八九十十一', 2), '一二三四五六七八九…', 'limit below 2 falls back to 10')
+  })
+})
+
+describe('relative time units and invalid timestamps', () => {
   test('relative time units and invalid timestamps', () => {
     const now = 1_000_000_000
     assert.deepEqual(dashboardRelativeParts(now - 1_000, now), { unit: 'justNow', count: 0 })
@@ -81,58 +108,140 @@ describe('forgetting curve helpers', () => {
   })
 })
 
-describe('dashboard dot grouping', () => {
-  test('adjacent positions within the pixel threshold merge into one cluster', () => {
-    const input = [
-      { id: 'b', position: positionFor(DASH_GEOMETRY.plotLeft + 10), title: 'B' },
-      { id: 'a', position: positionFor(DASH_GEOMETRY.plotLeft), title: 'A' },
-      { id: 'c', position: positionFor(DASH_GEOMETRY.plotLeft + 25), title: 'C' },
-    ]
-    const copy = input.slice()
-    const clusters = buildDashboardClusters(input)
-    assert.deepEqual(input, copy, 'input order must not be mutated')
-    assert.equal(clusters.length, 1, 'chained gaps of 10px and 15px stay connected')
-    const cluster = clusters[0]
-    assert.equal(cluster.id, 'c0')
-    assert.deepEqual(cluster.members.map(item => item.id), ['a', 'b', 'c'])
-    assert.deepEqual(cluster.memberIds, ['a', 'b', 'c'])
-    const meanX = DASH_GEOMETRY.plotLeft + 35 / 3
-    approximate(cluster.x, meanX)
-    approximate(cluster.position, 35 / 3 / plotWidth)
-    approximate(cluster.weight, dashboardCurveWeight(cluster.position))
-    approximate(cluster.y, DASH_GEOMETRY.plotTop + (1 - cluster.weight) * plotHeight)
-  })
+describe('workspace-centered memory topology', () => {
+  const topoMemories = [
+    { id: 'a1', title: 'A1', type: 'project', originSessionId: 's1', updatedAt: '2026-03-01T00:00:00.000Z', pinned: false },
+    { id: 'b1', title: 'B1', type: 'reference', originSessionId: 's2', updatedAt: '2026-03-04T00:00:00.000Z', pinned: false },
+    { id: 'a2', title: 'A2', type: 'feedback', originSessionId: 's1', updatedAt: '2026-03-03T00:00:00.000Z', pinned: true },
+    { id: 'c1', title: 'C1', type: 'experimental', originSessionId: '', updatedAt: '2026-03-02T00:00:00.000Z', pinned: false },
+  ]
 
-  test('a gap larger than the threshold starts a new cluster while boundary gaps merge', () => {
-    const boundary = buildDashboardClusters([{ id: 'a', position: positionFor(DASH_GEOMETRY.plotLeft) }, { id: 'b', position: positionFor(DASH_GEOMETRY.plotLeft + DASH_GEOMETRY.clusterDist) }])
-    assert.equal(boundary.length, 1, 'exactly clusterDist merges')
-    const split = buildDashboardClusters([{ id: 'a', position: positionFor(DASH_GEOMETRY.plotLeft) }, { id: 'b', position: positionFor(DASH_GEOMETRY.plotLeft + DASH_GEOMETRY.clusterDist + 0.01) }])
-    assert.equal(split.length, 2)
-    assert.deepEqual(split.map(cluster => cluster.id), ['c0', 'c1'])
-    assert.deepEqual(split.map(cluster => cluster.members.length), [1, 1])
-  })
-
-  test('positions are clamped for display and non-numeric positions count as zero', () => {
-    const clusters = buildDashboardClusters([{ id: 'x', position: 'bad' }, { id: 'y' }, { id: 'z', position: -0.5 }])
-    // z sits far to the left of the plot, so it forms its own cluster, clamped to the plot edge.
-    assert.equal(clusters.length, 2)
-    for (const cluster of clusters) {
-      assert.ok(cluster.position >= 0 && cluster.position <= 1)
-      assert.equal(cluster.weight, 1)
+  test('sessions become arms from the center and newer memories sit closer to the center', () => {
+    const topo = buildDashboardTopology(topoMemories, 1_000)
+    assert.equal(topo.nodes.length, 4)
+    assert.equal(topo.arms.length, 3)
+    assert.equal(topo.sessionCount, 3)
+    assert.deepEqual(topo.center, { x: DASH_TOPO.cx, y: DASH_TOPO.cy })
+    // Newest B1 sits exactly on the innermost ring.
+    const byId = new Map(topo.nodes.map(node => [node.id, node]))
+    assert.equal(byId.get('b1').rank, 0)
+    assert.equal(byId.get('b1').r, DASH_TOPO.r0)
+    // A2 (3rd) is nearer the center than A1 (1st).
+    assert.ok(byId.get('a2').rank < byId.get('a1').rank)
+    assert.ok(byId.get('a2').r < byId.get('a1').r)
+    assert.ok(byId.get('b1').r <= byId.get('c1').r)
+    // Pinned memory overrides its arm color and gets a larger dot.
+    assert.equal(byId.get('a2').color, '#fbbf24')
+    assert.equal(byId.get('a2').dotR, 7.5)
+    // Unpinned memories take the color of their session arm so nodes and the
+    // legend agree; different sessions get different arm colors.
+    assert.equal(byId.get('a1').arm, byId.get('a2').arm)
+    assert.equal(byId.get('a1').color, byId.get('a2').arm.color)
+    assert.equal(byId.get('b1').color, byId.get('b1').arm.color)
+    assert.notEqual(byId.get('b1').arm.color, byId.get('a1').arm.color)
+    assert.equal(byId.get('c1').color, byId.get('c1').arm.color)
+    assert.equal(byId.get('a1').dotR, 6.5)
+    // Every node is attached to exactly one arm and sits on its arm's line.
+    for (const node of topo.nodes) {
+      assert.equal(node.arm.members.some(member => String(member.memory.id) === node.id), true)
+      const dotAngle = (node.arm.angle + node.rankWiggle) * Math.PI / 180
+      approximate(node.x, DASH_TOPO.cx + node.r * Math.cos(dotAngle), 1e-9)
+      approximate(node.y, DASH_TOPO.cy + node.r * Math.sin(dotAngle), 1e-9)
     }
-    const origin = buildDashboardClusters([{ id: 'x', position: 'bad' }, { id: 'y' }])
-    assert.equal(origin.length, 1)
-    approximate(origin[0].position, 0)
-    assert.equal(origin[0].weight, 1)
-    const high = buildDashboardClusters([{ id: 'far', position: 5 }])
-    assert.equal(high[0].position, 1)
-    assert.equal(high[0].weight, 0)
+    // Arms are spread evenly around the circle starting at the fixed angle.
+    assert.equal(topo.arms[0].angle, -55)
+    approximate(topo.arms[1].angle, -55 + 120)
+    approximate(topo.arms[2].angle, -55 + 240)
   })
 
-  test('empty and non-array input yields no clusters', () => {
-    assert.deepEqual(buildDashboardClusters([]), [])
-    assert.deepEqual(buildDashboardClusters(null), [])
-    assert.deepEqual(buildDashboardClusters(undefined), [])
+  test('missing or non-numeric timestamps sort last and ties keep input order', () => {
+    const topo = buildDashboardTopology([
+      { id: 'bad', originSessionId: 's', updatedAt: 'nope' },
+      { id: 'first', originSessionId: 's', updatedAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'second', originSessionId: 's', updatedAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'newest', originSessionId: 's', updatedAt: '2026-02-01T00:00:00.000Z' },
+    ])
+    const ranks = Object.fromEntries(topo.nodes.map(node => [node.id, node.rank]))
+    assert.equal(ranks.newest, 0)
+    assert.equal(ranks.first, 1)
+    assert.equal(ranks.second, 2)
+    assert.equal(ranks.bad, 3)
+    const all = topo.nodes.map(node => node.r)
+    assert.equal(all[0], DASH_TOPO.r0, 'newest node is the innermost one')
+  })
+
+  test('a large single session spreads over its whole arm instead of stacking', () => {
+    const many = []
+    for (let index = 0; index < 12; index += 1) {
+      many.push({ id: 'x' + index, title: 'x' + index, originSessionId: 'session-16cc10ce', updatedAt: new Date(Date.UTC(2026, 0, index + 1)).toISOString() })
+    }
+    const topo = buildDashboardTopology(many)
+    assert.equal(topo.arms.length, 1)
+    const radii = topo.nodes.map(node => node.r)
+    assert.equal(radii[0], DASH_TOPO.r0, 'newest memory still sits on the innermost ring')
+    approximate(radii[radii.length - 1], DASH_TOPO.rMax)
+    for (let index = 1; index < radii.length; index += 1) {
+      assert.ok(radii[index] > radii[index - 1], 'memory radius strictly grows outward within one arm')
+    }
+    assert.equal(topo.arms[0].endR, DASH_TOPO.rMax)
+  })
+
+  test('many sessions group beyond the arm budget into one "other sessions" arm', () => {
+    const memories = []
+    for (let index = 0; index < 10; index += 1) {
+      memories.push({
+        id: 'm' + index,
+        originSessionId: 's' + String(index).padStart(2, '0'),
+        type: index % 2 === 0 ? 'project' : 'feedback',
+        updatedAt: new Date(Date.UTC(2026, 0, index + 1)).toISOString(),
+      })
+    }
+    const topo = buildDashboardTopology(memories)
+    assert.equal(topo.sessionCount, 10)
+    assert.equal(topo.arms.length, 8, '7 own arms plus one grouped arm')
+    const own = topo.arms.slice(0, 7)
+    const other = topo.arms[7]
+    assert.equal(other.grouped, true)
+    assert.equal(other.key, '__other__')
+    assert.equal(own.every(arm => arm.grouped === false), true)
+    assert.equal(own.reduce((sum, arm) => sum + arm.members.length, 0), 7)
+    assert.equal(other.members.length, 3)
+    // The three oldest sessions fall into the grouped arm.
+    assert.deepEqual(other.members.map(entry => entry.memory.id).sort(), ['m0', 'm1', 'm2'])
+  })
+
+  test('large memory sets stay inside the topology canvas', () => {
+    const memories = []
+    for (let index = 0; index < 120; index += 1) {
+      memories.push({ id: 'm' + index, originSessionId: 's' + (index % 6), updatedAt: new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString() })
+    }
+    const topo = buildDashboardTopology(memories)
+    for (const node of topo.nodes) {
+      assert.ok(node.r <= DASH_TOPO.rMax)
+      assert.ok(node.x >= 0 && node.x <= DASH_TOPO.width, `x ${node.x} inside canvas`)
+      assert.ok(node.y >= 0 && node.y <= DASH_TOPO.height, `y ${node.y} inside canvas`)
+    }
+  })
+
+  test('empty, invalid and missing memory lists yield an empty topology without throwing', () => {
+    for (const input of [[], null, undefined, 'not-a-list']) {
+      const topo = buildDashboardTopology(input)
+      assert.deepEqual(topo.nodes, [])
+      assert.deepEqual(topo.arms, [])
+      assert.equal(topo.sessionCount, 0)
+      assert.equal(topo.step, DASH_TOPO.stepMax)
+    }
+    const skipped = buildDashboardTopology([null, undefined, {}, { id: 'ok', originSessionId: 's' }])
+    assert.deepEqual(skipped.nodes.map(node => node.id), ['ok'])
+  })
+
+  test('node labels follow the arm direction', () => {
+    assert.equal(dashboardNodeLabel(null), '')
+    assert.equal(dashboardNodeLabel({}), '')
+    assert.equal(dashboardNodeLabel({ arm: { angle: -55 } }), 'start')
+    assert.equal(dashboardNodeLabel({ arm: { angle: 90 } }), 'middle')
+    assert.equal(dashboardNodeLabel({ arm: { angle: 125 } }), 'end')
+    assert.equal(dashboardNodeLabel({ arm: { angle: 270 } }), 'middle')
   })
 })
 
@@ -155,11 +264,8 @@ describe('dashboard list filters and sorting', () => {
   })
 
   test('default urgency order lists pinned memories last and sorts fading memories first', () => {
-    // Unpinned ascending weight: Gamma/Epsilon/Zeta (0.2) then Beta (0.4) then Delta (1.0, pinned flag false
-    // but full weight); pinned Alpha is always last.
     const result = ids(visibleDashboardMemories(sampleMemories, {}))
     assert.deepEqual(result, ['m-early', 'm-tie', 'm-same-position', 'm-late', 'm-unknown', 'm-pinned'])
-    // Weight ties prefer the earlier curve position, then title.
     const tie = visibleDashboardMemories(sampleMemories, { typeFilter: 'project' })
     assert.deepEqual(ids(tie), ['m-tie', 'm-same-position', 'm-pinned'], 'same position falls back to title order')
     assert.deepEqual(ids(visibleDashboardMemories(undefined, {})), [])
@@ -182,183 +288,74 @@ describe('dashboard list filters and sorting', () => {
   })
 })
 
-describe('hover and selection state helpers', () => {
-  test('hover pruning keeps valid targets, collapses a shrinking cluster and drops emptied ones', () => {
-    assert.equal(pruneDashboardHover(null, ['a']), null)
-    const memory = { kind: 'memory', id: 'a', source: 'chart' }
-    const all = ['a', 'b']
-    assert.equal(pruneDashboardHover(memory, all), memory)
-    assert.equal(pruneDashboardHover(memory, ['b']), null)
-    const cluster = { kind: 'cluster', ids: ['a', 'b', 'c'], source: 'chart' }
-    assert.equal(pruneDashboardHover(cluster, new Set(['a', 'b', 'c'])), cluster)
-    assert.deepEqual(pruneDashboardHover(cluster, new Set(['a', 'c', 'd'])), { kind: 'cluster', ids: ['a', 'c'], source: 'chart' })
-    assert.deepEqual(pruneDashboardHover(cluster, ['c']), { kind: 'memory', id: 'c', source: 'chart' })
-    assert.equal(pruneDashboardHover(cluster, ['z']), null)
-    const curve = { kind: 'curve', position: 0.3, weight: 0.5, source: 'chart' }
-    assert.equal(pruneDashboardHover(curve, []), curve)
-    assert.equal(pruneDashboardHover(memory, 'not-a-set'), null)
-  })
-
-  test('selection pruning keeps valid ids, preserves identity when unchanged and drops when empty', () => {
-    assert.equal(pruneDashboardSelection(null, ['a']), null)
-    assert.equal(pruneDashboardSelection([], ['a']), null)
-    const selected = ['a', 'b']
-    assert.equal(pruneDashboardSelection(selected, ['a', 'b', 'c']), selected)
-    assert.deepEqual(pruneDashboardSelection(selected, ['b', 'z']), ['b'])
-    assert.equal(pruneDashboardSelection(selected, ['z']), null)
-    assert.equal(pruneDashboardSelection(selected, new Set(['b'])).length, 1)
-  })
-
-  test('toggling a memory card or a merged cluster adds it, or removes it when already selected', () => {
-    assert.deepEqual(toggleDashboardSelection([], ['a']), ['a'])
-    assert.deepEqual(toggleDashboardSelection(['a'], ['a']), [])
-    assert.deepEqual(toggleDashboardSelection(['a', 'b'], ['c', 'd']), ['a', 'b', 'c', 'd'])
-    // Clicking a merged cluster with some members already selected completes the group.
-    assert.deepEqual(toggleDashboardSelection(['a'], ['a', 'b', 'c']), ['a', 'b', 'c'])
-    // Clicking the whole group again deselects every member.
-    assert.deepEqual(toggleDashboardSelection(['a', 'b', 'c'], ['a', 'b', 'c']), [])
-    // Clicking a single member of a selected group removes only that member.
-    assert.deepEqual(toggleDashboardSelection(['a', 'b', 'c'], ['b']), ['a', 'c'])
-    const untouched = ['a']
-    assert.equal(toggleDashboardSelection(untouched, []), untouched)
-    assert.deepEqual(toggleDashboardSelection(['a'], ['a', null, undefined]), [])
-  })
-
-  test('dashboard click handlers reference a real selection toggler', () => {
-    const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
-    assert.match(source, /const toggleDashSelection = ids => \{/)
-    assert.match(source, /const next = toggleDashboardSelection\(current, ids\)/)
-    assert.match(source, /if \(cluster\) toggleDashSelection\(cluster\.memberIds\)/)
-  })
-
-  test('Escape clears dashboard selection before the host can close the settings panel', () => {
-    const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
-    assert.match(source, /const onWindowKeyDownCapture = event => \{/)
-    assert.match(source, /window\.addEventListener\('keydown', onWindowKeyDownCapture, true\)/)
-    assert.match(source, /window\.removeEventListener\('keydown', onWindowKeyDownCapture, true\)/)
-    assert.match(source, /event\.stopImmediatePropagation\(\)/)
-    assert.match(source, /clearDashboardAll\(\)\n\s*\}\n\s*const onResize/)
-  })
-
-  test('hover signatures change only when the target or position changes', () => {
-    assert.equal(dashboardHoverSig(null), '')
-    assert.equal(dashboardHoverSig({ kind: 'curve', position: 0.123456, source: 'chart' }), 'curve:0.1235')
-    assert.equal(dashboardHoverSig({ kind: 'curve', position: 0.1234, source: 'keyboard' }), 'curve:0.1234')
-    assert.equal(dashboardHoverSig({ kind: 'memory', id: 'm1' }), 'memory:m1:chart')
-    assert.equal(dashboardHoverSig({ kind: 'cluster', ids: ['a', 'b'], source: 'list' }), 'cluster:a|b:list')
-    assert.notEqual(dashboardHoverSig({ kind: 'memory', id: 'a', source: 'chart' }), dashboardHoverSig({ kind: 'memory', id: 'a', source: 'list' }))
-  })
-
-  test('a hover resolves to the cluster that contains it', () => {
-    const clusters = buildDashboardClusters([{ id: 'a', position: 0.1 }, { id: 'b', position: 0.101 }, { id: 'c', position: 0.8 }])
-    assert.equal(clusters.length, 2)
-    assert.equal(dashboardClusterForHover(clusters, { kind: 'memory', id: 'a' }), clusters[0])
-    assert.equal(dashboardClusterForHover(clusters, { kind: 'cluster', ids: ['b', 'a'] }), clusters[0])
-    assert.equal(dashboardClusterForHover(clusters, { kind: 'memory', id: 'c' }), clusters[1])
-    assert.equal(dashboardClusterForHover(clusters, { kind: 'memory', id: 'missing' }), null)
-    assert.equal(dashboardClusterForHover(clusters, { kind: 'curve', position: 0.5 }), null)
-    assert.equal(dashboardClusterForHover(null, { kind: 'memory', id: 'a' }), null)
-    assert.equal(dashboardClusterForHover(clusters, null), null)
-    assert.equal(dashboardClusterForHover(clusters, { kind: 'cluster', ids: [] }), null)
-  })
-})
-
-describe('pointer hit testing', () => {
-  test('picks the nearest cluster within 18 CSS pixels, with a slightly larger target for merged dots', () => {
-    const clusters = buildDashboardClusters([{ id: 'single', position: 0.2 }, { id: 'a', position: 0.8 }, { id: 'b', position: 0.801 }])
-    assert.equal(clusters.length, 2)
-    const single = clusters[0]
-    const multi = clusters[1]
-    assert.equal(findDashboardCluster(clusters, { x: single.x, y: single.y }, 1), single)
-    assert.equal(findDashboardCluster(clusters, { x: single.x + 17.9, y: single.y }, 1), single)
-    assert.equal(findDashboardCluster(clusters, { x: single.x + 18.1, y: single.y }, 1), null)
-    assert.equal(findDashboardCluster(clusters, { x: multi.x + 19.9, y: multi.y }, 1), multi)
-    assert.equal(findDashboardCluster(clusters, { x: multi.x + 20.1, y: multi.y }, 1), null)
-    // At half scale the same CSS distance covers twice as many SVG units.
-    assert.equal(findDashboardCluster(clusters, { x: single.x + 35, y: single.y }, 0.5), single)
-    assert.equal(findDashboardCluster(clusters, { x: single.x + 37, y: single.y }, 0.5), null)
-  })
-
-  test('chooses the closest of two candidates inside the radius and tolerates empty input', () => {
-    const clusters = buildDashboardClusters([{ id: 'a', position: 0.1 }, { id: 'b', position: 0.14 }])
-    assert.equal(clusters.length, 2, 'set up two nearby single clusters')
-    const first = clusters[0]
-    const second = clusters[1]
-    // Both are within the 18px radius, but the point is closer to the second cluster.
-    const point = { x: (first.x + second.x) / 2 + 3, y: (first.y + second.y) / 2 }
-    assert.ok(Math.hypot(point.x - first.x, point.y - first.y) < 18)
-    assert.ok(Math.hypot(point.x - second.x, point.y - second.y) < 18)
-    assert.equal(findDashboardCluster(clusters, point, 1), second)
-    assert.equal(findDashboardCluster([], { x: 0, y: 0 }, 1), null)
-    assert.equal(findDashboardCluster(clusters, null, 1), null)
-    assert.equal(findDashboardCluster(null, { x: 0, y: 0 }, 1), null)
-  })
-})
-
 describe('dashboard UI wiring', () => {
   const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 
-  test('the settings page and the dashboard both use the searchable workspace picker', () => {
-    const usages = [...source.matchAll(/h\(WorkspacePicker, \{([\s\S]*?)\n\s*\}\)/g)].map(match => match[1])
-    assert.equal(usages.length, 3, 'settings workspace, dashboard workspace and dashboard sort')
-    const settings = usages.find(block => block.includes("id: 'dshm-workspace'"))
-    assert.ok(settings)
-    assert.match(settings, /items: workspaces/)
-    assert.match(settings, /value: workspaceId/)
-    assert.match(settings, /onChange: nextId => \{\s*if \(nextId !== workspaceId\) setWorkspaceId\(nextId\)/)
-    const dashboard = usages.find(block => block.includes("id: 'dshm-dash-workspace'"))
-    assert.ok(dashboard)
-    assert.match(dashboard, /items: workspaces/)
-    assert.match(dashboard, /value: dashboardWorkspaceId/)
-    assert.match(dashboard, /onChange: nextId =>/)
-    assert.match(dashboard, /setDashboardWorkspaceId\(nextId\)/)
-    assert.doesNotMatch(source, /id: 'dshm-workspace'[\s\S]{0,200}h\('select'/)
+  test('the dashboard only renders a forgetting curve for the selected memory', () => {
+    assert.match(source, /function renderTopologySvg\(topo, selectedId, coreName, corePath\)/)
+    const topoFn = source.slice(source.indexOf('function renderTopologySvg('), source.indexOf('function renderTooltip('))
+    assert.ok(topoFn.length > 0)
+    assert.doesNotMatch(topoFn, /\bselectedProject\b/, 'nested topology renderer must not reach into renderDashboard locals')
+    assert.doesNotMatch(topoFn, /\bwsName\b/)
+    assert.match(topoFn, /\bcoreName\b/)
+    assert.match(topoFn, /\bcorePath\b/)
+    assert.match(source, /function renderTooltip\(node, wsName\)/)
+    assert.match(source, /function renderCurveSvg\(memory, cycleMs\)/)
+    assert.match(source, /function renderDetail\(memory, cycleMs\)/)
+    assert.match(source, /function renderDashboard\(\)/)
+    assert.match(source, /const selectedMemory = selectedId \? topoNodes\.get\(selectedId\)\.memory : null/)
+    assert.match(source, /selectedMemory\s*\n\s*\? renderDetail\(selectedMemory, cycleMs\)/)
+    assert.match(source, /dashboardDetailEmpty/)
+    assert.match(source, /dashboardDetailEmptyHint/)
+    assert.match(source, /dashboardCurveNoteDetail/)
+    assert.match(source, /dashboardCurveNotePinned/)
   })
 
-  test('the picker component exposes combobox semantics and keyboard handling', () => {
-    assert.match(source, /role: 'combobox'/)
-    assert.match(source, /'aria-expanded': picker\.open \? 'true' : 'false'/)
-    assert.match(source, /'aria-controls': listId/)
-    assert.match(source, /'aria-activedescendant': picker\.open && picker\.active >= 0 \? inputId \+ '-opt-' \+ picker\.active : undefined/)
-    assert.match(source, /role: 'listbox'/)
-    assert.match(source, /role: 'option'/)
-    assert.match(source, /'aria-selected': index === picker\.active \? 'true' : 'false'/)
-    assert.match(source, /if \(key === 'ArrowDown'\)/)
-    assert.match(source, /if \(key === 'Enter'\)/)
-    assert.match(source, /key === 'Escape' && picker\.open/)
-    assert.match(source, /document\.addEventListener\('pointerdown', closeOutside\)/)
+  test('session labels strip the shared session- prefix', () => {
+    assert.equal(dashboardSessionShort('session-16cc10ce-c837-4ee6-85e9-3887f779c496'), '16cc10ce')
+    assert.equal(dashboardSessionShort('Session-ABC'), 'ABC')
+    assert.equal(dashboardSessionShort('plain-id-123'), 'plain-id')
+    assert.equal(dashboardSessionShort(''), '')
+    assert.equal(dashboardSessionShort(null), '')
+    assert.equal(dashboardSessionShort(undefined), '')
   })
 
-  test('dashboard curve handles pointer, keyboard, selection and animation state', () => {
-    assert.match(source, /onPointerMove: handlePointerMove/)
-    assert.match(source, /onPointerLeave: handlePointerLeave/)
-    assert.match(source, /onFocus: handleChartFocus/)
-    assert.match(source, /onBlur: handleChartBlur/)
-    assert.match(source, /onKeyDown: handleChartKeyDown/)
-    assert.match(source, /tabIndex: 0/)
-    assert.match(source, /'aria-label': t\('dashboardCurveAria'\)/)
-    assert.match(source, /className: 'dshm-dash-memory' \+ \(isSelected \? ' is-selected' : ''\) \+ \(isHover \? ' is-hover' : ''\)/)
-    assert.match(source, /dshm-dash-tip dshm-dash-tip--rich/)
-    assert.match(source, /dshm-dash-list/)
-    assert.match(source, /dashboardSelectedOne/)
-    assert.match(source, /dashboardSelectedMany/)
-    assert.match(source, /dashboardNoMatch/)
-    assert.match(source, /dashboardFilterInfo/)
-    assert.match(source, /dashRemainRef\.current = 15/)
-    assert.match(source, /setDashboardTick\(value => value \+ 1\)/)
-    assert.match(source, /setDashEnter\(true\)/)
+  test('clicking a topology node or a list memory selects that memory and clicking the canvas clears it', () => {
+    assert.match(source, /onClick: event => \{\s*if \(event && typeof event\.stopPropagation === 'function'\) event\.stopPropagation\(\)\s*toggleDashSelected\(node\.id\)/)
+    assert.match(source, /className: 'topo-node' \+ \(selected \? ' is-selected' : ''\) \+ \(hovered \? ' is-hover' : ''\)/)
+    assert.match(source, /onMouseEnter: \(\) => setDashHover\(node\.id, 'node'\)/)
+    assert.match(source, /onFocus: \(\) => setDashHover\(node\.id, 'keyboard'\)/)
+    assert.match(source, /setDashHover\(id, 'list'\)/)
+    assert.match(source, /function insideDashInteractive\(target\) \{/)
+    assert.match(source, /clearDashSelected\(\)/)
+    assert.match(source, /renderTooltip\(tooltipNode, wsName\)/)
+    assert.match(source, /function toggleDashSelected\(id\) \{/)
   })
 
-  test('new English and Chinese labels exist for every picker and dashboard state', () => {
+  test('a pinned memory opens a flat 100% detail instead of a decaying curve', () => {
+    assert.match(source, /const pinned = memory\.pinned === true/)
+    assert.match(source, /'aria-label': tf\('dashboardCurveAriaDetail', \{ percent \}\)/)
+    assert.match(source, /t\('dashboardCurveNotePinned'\)/)
+  })
+
+  test('new English and Chinese labels exist for every dashboard state', () => {
     const keys = [
+      'dashboardMetaCycle', 'dashboardMetaReview', 'dashboardMetaUpdated', 'dashboardPickerHint',
+      'dashboardNoPath', 'dashboardWsDesc', 'dashboardDetachedDesc', 'dashboardWsActive',
+      'dashboardWsPinned', 'dashboardWsArchived', 'dashboardEnterTopology', 'dashboardWorkspaceEmpty',
+      'dashboardEmptyWorkspaceHint', 'dashboardBackToWorkspaces', 'dashboardTopoHeading', 'dashboardTopoSummary',
+      'dashboardTopoAria', 'dashboardNodeAria', 'dashboardCoreSub', 'dashboardOtherSessions',
+      'dashboardSessionUnknown', 'dashboardSessionName', 'dashboardSessionCount', 'dashboardLegendPinned',
+      'dashboardLegendCenter', 'dashboardTopoNote', 'dashboardDetailEmpty', 'dashboardDetailEmptyHint',
+      'dashboardDetailClose', 'dashboardStatWeight', 'dashboardStatRemaining', 'dashboardStatUpdated',
+      'dashboardStatPosition', 'dashboardCurveResidual', 'dashboardCurveAriaDetail', 'dashboardCurveNoteDetail',
+      'dashboardCurveNotePinned', 'dashboardTipFoot',
       'workspacePickerToggle', 'pickerNoMatch', 'dashboardTypeOther', 'dashboardJustNow',
       'dashboardRelativeMinute', 'dashboardRelativeHour', 'dashboardRelativeDay', 'dashboardAutoRefresh',
       'dashboardSearchPlaceholder', 'dashboardSortAria', 'dashboardSortUrgency', 'dashboardSortWeight',
       'dashboardSortUpdated', 'dashboardSortTitle', 'dashboardFilterAll', 'dashboardFilterPinned',
-      'dashboardFilterInfo', 'dashboardFilterClear', 'dashboardNoMatch', 'dashboardSelectedOne',
-      'dashboardSelectedMany', 'dashboardSelectionHint', 'dashboardSelectionCancel', 'dashboardClusterTitle',
-      'dashboardClusterFoot', 'dashboardClusterMore', 'dashboardTipWeight', 'dashboardTipRemaining', 'dashboardTipUpdated',
-      'dashboardTipPosition', 'dashboardNeverForget', 'dashboardPinnedShort', 'dashboardCurveAria',
+      'dashboardTipWeight', 'dashboardTipRemaining', 'dashboardTipUpdated', 'dashboardTipPosition',
+      'dashboardNeverForget', 'dashboardPinnedShort', 'dashboardCurveAria',
     ]
     for (const key of keys) {
       assert.equal(typeof dictionaries.en[key], 'string', `en.${key}`)
@@ -367,44 +364,61 @@ describe('dashboard UI wiring', () => {
       assert.ok(dictionaries.zh[key].length > 0, `zh.${key} is empty`)
     }
     // Placeholders used by tf() must exist in both dictionaries.
-    for (const [key, vars] of [['dashboardFilterInfo', ['visible', 'total']], ['dashboardAutoRefresh', ['seconds']], ['dashboardClusterTitle', ['count']], ['dashboardSelectedOne', ['title']], ['dashboardTipPosition', ['time', 'percent']]]) {
+    for (const [key, vars] of [
+      ['dashboardAutoRefresh', ['seconds']],
+      ['dashboardMetaCycle', ['days']],
+      ['dashboardMetaReview', ['fraction']],
+      ['dashboardMetaUpdated', ['time']],
+      ['dashboardWsActive', ['count']],
+      ['dashboardTopoSummary', ['sessions', 'count']],
+      ['dashboardNodeAria', ['title', 'percent']],
+      ['dashboardCoreSub', ['count']],
+      ['dashboardSessionName', ['id']],
+      ['dashboardSessionCount', ['count']],
+      ['dashboardCurveAriaDetail', ['percent']],
+      ['dashboardCurveNoteDetail', ['time']],
+      ['dashboardWorkspaceEmpty', ['name']],
+    ]) {
       for (const locale of ['en', 'zh']) {
         for (const name of vars) assert.ok(dictionaries[locale][key].includes('{' + name + '}'), `${locale}.${key} misses {${name}}`)
       }
     }
   })
 
-  test('the stylesheet still carries the dashboard and picker styling', () => {
-    assert.match(DASHBOARD_CSS, /\.dshm-dash-hero/)
-    assert.match(DASHBOARD_CSS, /\.dshm-dash-tip/)
-    assert.match(DASHBOARD_CSS, /\.dshm-dash-tip-more/)
-    assert.match(DASHBOARD_CSS, /@media \(max-width: 860px\)/)
-    assert.match(source, /const WORKSPACE_PICKER_CSS = `/)
-    assert.match(source, /\.dshm-wsp-list/)
-    assert.match(source, /\.dshm-wsp-option\.is-active/)
-  })
-
-  test('the client really injects the plugin stylesheet into its page', () => {
+  test('the stylesheet carries the star-map glass treatment scoped to the dashboard', () => {
+    assert.match(DASHBOARD_CSS, /\.dshm-dash \{ position: relative;/)
+    assert.match(DASHBOARD_CSS, /\.dshm-dash::before \{ content: ""/)
+    assert.match(DASHBOARD_CSS, /\.dshm-dash::after \{ content: ""/)
+    assert.match(DASHBOARD_CSS, /@keyframes dshmNebula/)
+    assert.match(DASHBOARD_CSS, /\.topo-node\.is-selected/)
+    assert.match(DASHBOARD_CSS, /\.dshm-topo-tip/)
+    assert.match(DASHBOARD_CSS, /\.dshm-dash-detail/)
+    assert.match(DASHBOARD_CSS, /@media \(prefers-reduced-motion: reduce\)/)
+    assert.match(DASHBOARD_CSS, /\.dshm-btn \{/)
+    // Real Electron panels flickered or went black when backdrop-filter blurred under animated
+    // transforms; the glass look must come from layered translucent gradients and light motion only.
+    assert.doesNotMatch(DASHBOARD_CSS, /backdrop-filter/)
+    assert.doesNotMatch(DASHBOARD_CSS, /filter: blur\(/)
+    assert.match(DASHBOARD_CSS, /@keyframes dshmNebula \{ from \{ opacity: [.\d]+; \} to \{ opacity: [.\d]+; \} \}/)
+    // Every non-conditional selector line must stay inside the dashboard scope.
+    const selectorLines = DASHBOARD_CSS.split('\n')
+      .map(line => line.trim())
+      .filter(line => line && !line.startsWith('@') && !line.startsWith('}'))
+      .filter(line => line.includes('{') && !line.startsWith('--'))
+    for (const line of selectorLines) {
+      if (line.startsWith('from') || line.startsWith('to') || /^\d+%/.test(line)) continue
+      assert.ok(line.startsWith('.dshm-dash'), `unscoped selector: ${line.slice(0, 80)}`)
+    }
     assert.match(source, /h\('style', null, WORKSPACE_PICKER_CSS \+ DASHBOARD_CSS\)/)
   })
 
-  test('the picker keeps a compact base layout inside the column settings field', () => {
-    const pickerCss = client.__test.WORKSPACE_PICKER_CSS
-    assert.match(pickerCss, /\.dshm-wsp \{ position: relative; min-width: 0;/)
-    assert.doesNotMatch(pickerCss, /\.dshm-wsp \{[^}]*flex:/)
-    assert.match(pickerCss, /\.dshm-workspace-picker \{ max-width: 420px; \}/)
-  })
-
-  test('the dashboard renders before a workspace is selected without touching null data', () => {
-    assert.match(source, /const data = dashboard/)
-    assert.match(source, /data && data\.generatedAt && h\('div', \{ className: 'dshm-dash-meta' \}/)
-    assert.doesNotMatch(source, /^\s*data\.generatedAt &&/m)
-  })
-
-  test('a large merged cluster keeps its tooltip and badge bounded', () => {
-    assert.match(source, /const DASHBOARD_TIP_MEMBERS = 5/)
-    assert.match(source, /hoverCluster\.members\.slice\(0, DASHBOARD_TIP_MEMBERS\)/)
-    assert.match(source, /dashboardClusterMore/)
-    assert.match(source, /const badgeWidth = count => Math\.max\(24, 16 \+ String\(count\)\.length \* 7\)/)
+  test('the picker and the settings page are unchanged by the dashboard rewrite', () => {
+    assert.match(source, /h\(WorkspacePicker, \{/)
+    assert.match(source, /role: 'combobox'/)
+    assert.match(source, /if \(key === 'ArrowDown'\)/)
+    assert.match(source, /document\.addEventListener\('pointerdown', closeOutside\)/)
+    assert.match(source, /className: 'dshm-dash'/)
+    assert.doesNotMatch(source, /toggleDashboardSelection\(/)
+    assert.doesNotMatch(source, /buildDashboardClusters/)
   })
 })
