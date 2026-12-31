@@ -22,7 +22,6 @@ DSH Desktop 专用的本地工作区记忆插件：同一个 DSH 工作区里的
 - [与 `~/.dsh/sessions` 的区别](#与-dshsessions-的区别)
 - [隐私与安全](#隐私与安全)
 - [问题反馈与参与](#问题反馈与参与)
-- [设计参考](#设计参考)
 - [开发与测试](#开发与测试)
 - [License](#license)
 
@@ -647,17 +646,6 @@ dsh-memory **不直接读写** `~/.dsh/sessions` 下的文件；自动摘要通�
 > **公开反馈前请先脱敏**：不要粘贴 API Key、Token、密码、完整私人记忆正文或未脱敏的会话日志。需要说明问题时，用文字描述最小复现步骤即可。
 
 English: Bug reports and feature requests are welcome via the [issue forms](https://github.com/rgdsgz/dsh-memory/issues/new/choose); usage questions and ideas can go to [Discussions](https://github.com/rgdsgz/dsh-memory/discussions). For security issues, use [private vulnerability reporting](https://github.com/rgdsgz/dsh-memory/security/advisories/new) instead of a public issue.
-
-## 设计参考
-
-本插件在功能设计中参考了以下成熟项目 / 公开资料的做法（仅借鉴设计思路，**没有引入任何运行时依赖，也没有复制其代码**）：
-
-- **Claude Code 的自动记忆（Auto memory）**：`MEMORY.md` 作为精简索引注入，完整内容放在按主题拆分的独立文件中，索引有明确大小上限并在接近上限时提示整理。对应本插件的「`MEMORY.md` 活跃索引 + 每条记忆独立 Markdown 文件 + 约 6000 字符截断并引导用 `memory_search`」。参考：<https://code.claude.com/docs/en/memory>
-- **claude-mem**：本地优先的编码助手记忆插件，用生命周期钩子捕获并压缩会话、以 SQLite 保存原始记录、把向量投影单独存放，向量或压缩失败时原始数据仍可用。对应本插件的「Markdown 为唯一真相 + `embeddings.json` 为可重建的向量缓存 + Embedding 失败自动降级为关键词」。参考：<https://github.com/thedotmack/claude-mem>
-- **Mem0**：从对话中抽取事实，并对候选记忆做 ADD / UPDATE / DELETE / NOOP 去重与一致性决策（语义相近的旧记忆会被更新或合并而不是重复堆积）。对应本插件「写入前按标题查重、优先按 id 更新旧记忆、自动摘要提示模型合并相近事实」；未照搬其 LLM 驱动的语义去重流程。参考：<https://github.com/mem0ai/mem0>
-- **Letta（MemGPT）**：区分可直接编辑的上下文内记忆块与外部归档记忆（archival memory），在上下文容量受限时把重要内容摘要后移出活动窗口。对应本插件的「活跃区 / 归档区两层 + 固定记忆 + 到期移入归档区而非删除，仅设置页管理」。参考：<https://github.com/letta-ai/letta>
-- **遗忘曲线（Ebbinghaus 遗忘曲线与幂律再参数化）**：用随经过时间下降的保持率描述遗忘，先快后慢。对应本插件的「活跃记忆写入时权重为 1，沿幂律 `w(x) = 1 / (1 + 19x)` 按所选周期衰减，周期结束保留 5% 残值并自动归档；复习将曲线位置回拨」。幂律形式参考 Ebbinghaus 数据集的幂函数拟合。参考：<https://en.wikipedia.org/wiki/Forgetting_curve>
-- **Zep / Graphiti**：面向 Agent 的时间感知知识图谱，强调记忆随时间变化、需要记录有效时间而非只保留最新状态。本插件只借鉴了「每条记忆带 `createdAt` / `updatedAt` / `archivedAt`，并由时间推进遗忘与归档」这一点，没有引入图谱结构。参考：<https://github.com/getzep/graphiti>
 
 ## 开发与测试
 
