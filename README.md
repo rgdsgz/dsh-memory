@@ -4,18 +4,13 @@ DSH Desktop 专用的本地工作区记忆插件：同一个 DSH 工作区里的
 
 仓库：<https://github.com/rgdsgz/dsh-memory> · npm：`@rgdsgz/dsh-memory` · License：GPL-3.0-only（GPLv3） · 反馈：<https://github.com/rgdsgz/dsh-memory/issues/new/choose>
 
-> **版本说明**：当前版本为 `0.7.3`（见 `package.json`）。0.7.3 新增工作区级归档 / 删除与「记忆归档区」、归档区批量恢复 / 彻底删除、固定高度记忆列表，并修复工作区名称显示 UUID 的问题；同时新增「记忆补充」，可把插件安装前创建的旧会话总结成工作区记忆。协议为 GPL-3.0-only。运行环境：DSH Desktop `0.4.0-rc.2`（`desktop` profile）。
+> **版本说明**：当前版本为 `0.7.3`（见 `package.json`）。各版本的更新历史见 [GitHub Releases](https://github.com/rgdsgz/dsh-memory/releases)。协议为 GPL-3.0-only。运行环境：DSH Desktop `0.4.0-rc.2`（`desktop` profile）。
 
 ## 目录
 
 - [它是什么](#它是什么)
 - [界面预览](#界面预览)
-- [0.7.0 新增与变更](#070-新增与变更)
-- [0.6.3 新增与变更](#063-新增与变更)
-- [0.6.2 新增与变更](#062-新增与变更)
-- [0.6.1 新增与变更](#061-新增与变更)
-- [0.6.0 新增与变更](#060-新增与变更)
-- [版本历史](#版本历史)
+- [版本更新](#版本更新)
 - [工作原理](#工作原理)
 - [安装与升级](#安装与升级)
 - [使用方式](#使用方式)
@@ -75,153 +70,9 @@ DSH Memory 是一个 DSH Desktop 的 bundle 插件。安装后，它给工作区
 
 截图位于 [`docs/preview/`](docs/preview/)。
 
-## 0.7.3 新增与变更
+## 版本更新
 
-- **整区归档与删除工作区**：
-  - 在 **设置 → 记忆** 的工作区选择器旁新增「归档工作区」「删除工作区」按钮；DSH 注册表中存在但尚无记忆的空工作区同样可以归档或删除。
-  - **归档工作区**（无需确认）：该工作区从工作区选择器与仪表盘中隐藏；系统提示不再注入它的索引，`memory_*` 工具返回工作区已归档（paused … archived）的提示且不读写、不结算、不计复习，自动摘要暂停（包括已排队或正在生成的摘要，不写入任何记忆、不推进会话游标）。数据原样保留在本地，可在「记忆归档区」查看并整区恢复；恢复后，之前被单独归档的记忆保持归档状态。归档工作区中的单条记忆不能单独恢复，但可在归档区单条或批量永久删除（批量删除需确认）。
-  - **删除工作区**（需确认，确认框显示工作区名称与将被删除的记忆条数）：永久删除本插件中该工作区的全部记忆数据（活跃记忆、归档记忆、索引、遗忘进度与 `workspace.json`），并在 `state.json` 写入墓碑。**不会**删除或修改 DSH 的工作区、会话历史或任何工作区文件。只要墓碑还在，即使 DSH 注册表仍登记着这个工作区，它也不会出现在设置页、仪表盘或归档区；之后该工作区又写入了新记忆（助手 `memory_save`、设置页新建或导入）时墓碑清除，工作区以这份新记忆重新出现。
-  - 归档或删除后，该工作区的记忆对助手完全不可见；已有会话不会收到它的提示上下文，也不能通过工具读写。归档可以随时整区恢复，删除不可撤销（建议先导出备份）。
-- **记忆归档区**：设置页右上角在「记忆仪表盘」旁新增「记忆归档区」按钮，点击切换到归档区视图（再点「返回设置」切回）。归档区按工作区列出所有归档内容：
-  - 整区归档的工作区显示其全部记忆（活跃 + 归档），提供「恢复工作区」与「永久删除工作区」；其中的单条记忆可逐条或批量永久删除（批量删除带确认），不可单条恢复。没有记忆的整区归档工作区也会列出，以便恢复或删除。
-  - 未整区归档、但其中有单独归档记忆的工作区只列出这些归档记忆，可逐条或批量「恢复」或「永久删除」（批量彻底删除带确认）。归档区也会先对未整区归档的工作区做到期结算。
-  - 工作区名称按「标题 → 路径 → 未命名工作区」显示，同名或都未命名时自动编号（如 `未命名工作区 #1`、`#2`），确认框与提示里使用同一个编号名称。
-- **记忆归档区批量操作**：每个工作区分组的工具条提供「全选本组」「批量恢复（n）」「批量彻底删除（n）」与已选计数；整区归档的工作区只提供批量彻底删除（并提示整区恢复需用「恢复工作区」）。批量恢复仅对未整区归档的工作区可用，恢复后的记忆回到活跃列表；批量彻底删除需二次确认，确认框显示工作区名称与选中条数。批量请求仍走 `/memories/batch` 并逐条报告成功 / 失败。
-- **浏览工作区记忆的列表窗口**：活跃记忆列表改为固定高度（480px）的内部滚动窗口，会话多、记忆很长的列表只在窗口内滚动，页面其余部分保持不动；窗口上方的「全选当前列表」与批量工具条位置不变。
-- **主记忆浏览器只显示活跃记忆**：移除「全部 / 活跃 / 已归档」状态筛选，列表固定只加载活跃记忆；归档记忆统一在「记忆归档区」查看、恢复或删除。批量操作随之不再包含「恢复」。
-- **工作区名称不再显示 UUID**：
-  - 任何列出工作区的界面都按「标题 → 路径 → 未命名工作区」取名，不再把工作区 id（UUID）当作名称展示；多个同名或未命名的工作区自动追加编号（`#1`、`#2`…），搜索也会匹配编号。
-  - 旧版本解析历史会话时留下、仅存在于记忆存储中且**没有标题、没有路径、没有任何记忆**的空壳工作区目录不再出现在工作区列表、仪表盘与归档区中（磁盘文件保持不动）；DSH 注册表中真实存在但尚无记忆的空工作区仍会显示并可以管理。
-- **记忆补充**：设置页右上角新增「记忆补充」视图，可把**插件安装之前创建、且没有任何记忆的工作区**里的可用旧会话总结成工作区记忆。默认「直接总结旧会话文本」（选择 DSH 模型，逐会话分块摘要并写入，同一批记忆使用同一遗忘锚点，即 position 0、满权重 1）；也可切换为「由 agent 进入工作区自行补充」（不读取旧会话文本，由 agent 在工作区中检查并调用 `memory_save`）。补充会话本身不会被自动摘要，旧会话里归档 / 子代理 / 侧边 / 已删除或没有可用会话的会被跳过，至少有一个可用会话才能开始；详细规则见「[记忆补充](#记忆补充)」。
-- **测试**：自动化测试共 **107 项**全部通过（新增 `test/workspace-lifecycle.test.js` 与 `test/supplement.test.js`，覆盖存储标志与墓碑、助手门控与摘要竞态、归档区批量操作、Web API 与客户端静态断言，以及记忆补充的资格 / 会话过滤 / 分块摘要 / 锚点 / 取消 / agent 模式 / 路由与字典键）。
-
-### English summary (0.7.3)
-
-Version 0.7.3 adds workspace-level archive and permanent delete, a dedicated memory archive area, and fixes workspace names showing raw UUIDs. In Settings → Memory, next to the workspace picker, "Archive workspace" hides the workspace from pickers and the dashboard (it appears in the archive area instead) and silences it for assistants: no prompt injection, all `memory_*` tools refuse with a "workspace archived" message, and automatic summaries pause without writing or advancing cursors; data stays on disk and the whole workspace can be restored from the archive area (individually archived memories stay archived). "Delete workspace" asks for confirmation naming the workspace and memory count, permanently removes only this plugin's data for the workspace (active and archived memories, indexes, forgetting state and `workspace.json`) and leaves a tombstone in `state.json`; DSH workspaces, sessions and files are untouched. A tombstoned workspace stays hidden even if DSH still lists it, until new memory is written to it. The new "Memory archive area" view lists archived content grouped by workspace: whole-archived workspaces show all their memories with "Restore workspace" / "Delete workspace" and per-memory permanent delete (confirmation), while active workspaces show only their individually archived memories with per-memory restore or permanent delete. Each archive group offers a selection toolbar (select all in group, batch restore and batch permanent delete with confirmation; batch restore is only offered for non-whole-archived workspaces). The main memory browser now lists active memories only, drops the state filter, and shows the list inside a fixed-height (480px) scrolling window. Workspace names use title → path → "Unnamed workspace", numbered (`#1`, `#2`…) when duplicated or unnamed; legacy empty shell directories with no name, path or memories are hidden (files kept). Version 0.7.3 also adds "Memory supplement": from a new view in Settings → Memory, workspaces with no active or archived memories and at least one usable session created before plugin installation can be supplemented. The default direct mode summarizes the old sessions' text with a chosen DSH model in chunks and saves them with one shared anchor (position 0, full weight 1); an optional agent mode lets an agent enter the workspace and save memories itself without reading the old session text. Supplement sessions are excluded from automatic summaries. All 107 automated tests pass.
-
-## 0.7.2 — 2026-12-31
-
-- 仅放宽兼容性声明：`engines.dsh` 改为 `>=0.0.0-0 <=0.4.0-rc.2`，未包含功能变更（本条目为补记）。
-
-### English summary (0.7.2)
-
-Compatibility-only release: `engines.dsh` was broadened to `>=0.0.0-0 <=0.4.0-rc.2`. No functional changes.
-
-## 0.7.1 新增与变更
-
-- **仪表盘工作区搜索**：
-  - 选中工作区后，顶部工具栏的「工作区」下拉框改为可搜索组合框（与设置页记忆浏览器使用同一个可搜索选择器）：按工作区名称、路径或 id 过滤（不区分大小写），支持 ↑/↓ 移动、Home/End 跳到首尾、Enter 选择与 Esc 关闭，含 ARIA combobox / listbox 语义。
-  - 未选择工作区时，工作区卡片网格上方新增搜索框「按名称或路径搜索工作区…」，同样按名称、路径或 id 过滤卡片；没有匹配时显示「没有匹配的工作区。」空状态。
-- **会话拓扑折线化**：
-  - 每个会话臂改为一条折线：从工作区核心出发，依次连接该会话的记忆节点（中心 → 最新 → … → 最旧）。同一臂上相邻记忆交替偏置在臂轴两侧（横向偏移 24px），形成锯齿状折线，而不是所有节点都落在一条直线上。
-  - 选中记忆时，用该记忆的颜色加粗并发光高亮穿过它的相邻折线段（前后两段）；未选中时每条臂以所属会话的渐变色折线呈现。
-  - 单个会话记忆很多时，节点半径按可用间距自动缩小（下限 1.8px，固定记忆仍略大于普通节点）以避免密集重叠；节点的径向距离仍按最近更新时间排名，越新的记忆离中心越近。
-- **文档与预览图**：README 的界面预览全部改用虚构的示例工作区「团队日程（示例数据）」与虚构记忆（日程、会议、差旅报销等），在真实 DSH Desktop `0.4.0-rc.2` 中重新截取四张截图，替换了此前包含本机真实记忆数据的旧图，并在预览一节明确标注为虚构示例数据。
-- **测试**：自动化测试共 **86 项**全部通过；新增单个会话折线、节点收缩、选中折线高亮以及仪表盘顶部组合框与卡片网格搜索的回归断言。
-- **实机验证**：在 DSH Desktop `0.4.0-rc.2`（`desktop` profile，本地 link 加载）复核了工作区卡片搜索、顶部工作区组合框、折线拓扑与选中段高亮、单条遗忘曲线、列表标题搜索 / 筛选 / 排序，以及预览所用的虚构工作区正常渲染。
-
-### English summary (0.7.1)
-
-Version 0.7.1 adds workspace search to the memory dashboard and turns the topology into zigzag polylines. After a workspace is selected, the hero `select` is replaced by the same searchable, keyboard- and ARIA-accessible workspace picker used by the settings browser (filtering by name, path or id). Before a workspace is chosen, a search box above the workspace cards filters them the same way and shows a "No matching workspaces." empty state. Each session arm is drawn as one polyline from the core through its memories; adjacent memories alternate to either side of the arm axis (24px) so the arm zigzags, and the segments through the selected memory are highlighted and glow in its color. Dense arms shrink node radii down to 1.8px so markers do not overlap. The four README preview screenshots were re-captured from the real DSH Desktop UI using an explicitly fictional demo workspace ("团队日程（示例数据）") and fictional schedule, meeting and travel memories, replacing the earlier images that showed real local memories. All 86 automated tests pass.
-
-## 0.7.0 新增与变更
-
-- **记忆星图仪表盘**：仪表盘重做为「星空玻璃」风格。
-  - **先选工作区**：进入后先看到工作区卡片列表（每张卡片显示名称、路径、活跃 / 固定 / 已归档数量与「进入记忆拓扑 →」），顶部同时保留下拉框。
-  - **会话拓扑**：中心是工作区核心（名称、记忆条数）；每条臂是一个会话（按记忆的 `originSessionId` 分组），最多 7 个会话各占一臂，更多会话合并为灰色的「其他会话」臂。节点离中心的远近按最近更新时间排名，越新的记忆离中心越近；节点颜色按所属会话区分，固定记忆统一为金色并带外环。
-  - **点击后才显示单条曲线**：悬停节点或列表项弹出摘要提示；点击节点或列表项选中该记忆，只有此时右侧才绘制**这条记忆自己的遗忘曲线**（横轴为当前生效周期，纵轴 0% / 50% / 100%，高亮点标出当前位置与权重）；固定记忆显示 100% 水平线。未选中时不画任何曲线。再次点击、点 ×、点击空白处或按 Esc 取消选中。
-  - **活跃记忆列表**：拓扑下方列出活跃记忆，显示标题、当前权重、剩余时间、类型与会话徽标；支持标题搜索、类型与仅固定筛选、四种排序（最快到期 / 权重从高到低 / 最近更新 / 标题）、筛选计数与清除。
-  - **刷新与适配**：手动刷新与 15 秒自动刷新保留选中、搜索、筛选、排序与滚动位置；≤ 900px 时自动上下排列；尊重 `prefers-reduced-motion`。
-- **幂律遗忘曲线**：权重公式改为 `w(x) = 1 / (1 + 19x)`（幂指数固定为 1），写入时 100%，周期结束时保留 5% 残值并在位置到达 1 时照常自动归档；复习回拨、固定保护、惰性结算规则不变。界面显示权重时，低于 10% 向下截断保留一位小数（5% 显示为 `5.0%`，不会四舍五入成 `10%`），其余四舍五入为整数百分比。`GET /dashboard` 返回的 `curve` 相应变为 `{ exponent: 1, steepness: 19, residual: 0.05 }`，每条记忆新增 `originSessionId`。
-- **玻璃效果稳定性修复**：移除仪表盘中的 `backdrop-filter` 与大面积动态模糊，改用分层半透明渐变模拟玻璃质感，修复在 DSH Desktop 设置面板中出现部分卡片变黑、消失以及鼠标移动时界面抽搐的问题。
-- **测试**：自动化测试共 **82 项**全部通过（以新的星图布局、单条曲线、权重格式与玻璃样式回归测试替换了旧仪表盘的聚合 / 坐标浮层测试）。
-- **实机验证**：在 DSH Desktop `0.4.0-rc.2`（`desktop` profile，本地 link 加载）真实界面复核了工作区选择、星图拓扑、悬停提示、节点与列表选中、单条遗忘曲线、标题搜索、刷新与设置页新文案。
-
-### English summary (0.7.0)
-
-Version 0.7.0 rebuilds the Memory dashboard as a "starry glass" star map: a workspace-centered topology with one arm per writing session (`originSessionId`, up to seven arms plus a grey "other sessions" arm), newer memories closer to the center, session-colored nodes with pinned memories in gold, rich hover tooltips, and a single-memory forgetting curve that appears only after a memory is selected. The forgetting curve becomes a power law `w(x) = 1 / (1 + 19x)` with a 5% residual weight at cycle end while archiving still triggers at position 1. Percentages below 10% are truncated to one decimal, others rounded. Removing `backdrop-filter` and large animated blurs fixes black / missing glass cards and mouse-move jitter seen in the real DSH Desktop settings panel. All 82 automated tests pass, and the new dashboard was verified in DSH Desktop `0.4.0-rc.2`.
-
-## 0.6.3 新增与变更
-
-- **兼容 DSH Desktop `0.4.0-rc.2`**：升级指南中 rc.2 唯一的变更项是新建文本文件的默认权限（`0644`，由 DSH 的 `write` / `apply_patch` 与调用 `ctx.fs.writeText` 的插件触发，在 rc.2 之后的版本生效）；本插件自行以 `node:fs` 原子写入，不调用 `ctx.fs`，无需适配。其余插件面（工具、`ctx.llm`、`ctx.webServer`、`ctx.slots` / `ctx.locale`）在 rc.2 下运行正常。
-- **声明范围**：`engines.dsh` 更新为 `>=0.3.0-rc.5 <0.4.0-0 || >=0.4.0-rc.2 <0.5.0-0`，0.4 预发布基线由 `0.4.0-rc.1` 提升到 `0.4.0-rc.2`（`0.4.0-rc.1` 不再在声明范围内；后续 `0.4.x` 正式与预发布版本仍全部覆盖）。0.6.2 的声明范围 `>=0.4.0-rc.1 <0.5.0-0` 语义上已包含 `0.4.0-rc.2`，本次调整是为了让清单的最低已验证版本与实测一致。
-- **验证**：88 项自动化测试全部通过；在真实 DSH Desktop `0.4.0-rc.2` 的 `desktop` profile 中复核了设置页（记忆设置、工作区浏览）与仪表盘（打开、按名称搜索工作区、选择 `dsh-memory` 后加载 26 条活跃记忆的图表与列表）。
-
-## 0.6.2 新增与变更
-
-- **仪表盘交互升级**：
-  - **重合圆点聚合**：同一位置的记忆合并为一个圆点并标注 `×N`；悬停时显示该位置最多 5 条记忆的标题、权重与类型（超出部分显示「另有 N 条」），点击整组选中。
-  - **曲线与列表双向联动**：悬停圆点或列表卡片时，另一侧同步高亮；列表自动滚动到对应卡片。悬停曲线空白处仍显示时间坐标与权重坐标。
-  - **点击锁定选中**：点击圆点、聚合点或列表卡片锁定选中（支持把单条加入/移出已选整组）；图表下方出现选中条，可用「取消选中」、再次点击、按 Esc 或点击空白处取消。
-  - **键盘导航**：Tab 聚焦曲线后用 ←/→ 移动时间坐标（按住 Shift 步进更大）、↑/↓ 在记忆之间跳转、Home/End 到首尾、Enter/Space 选中、Esc 取消选中。
-  - **列表搜索、筛选与排序**：支持按标题搜索、按类型筛选（含计数）、仅看固定，以及四种排序：「最快到期」（默认，固定记忆置后）、「权重从高到低」、「最近更新」、「标题」。筛选结果会显示「显示 N / 总数 条」和「清除筛选」。
-  - **刷新不打断**：手动刷新与每 15 秒自动刷新不重放入场动画、不丢失当前选中、搜索、筛选与排序；大聚合浮层与徽标已按面板宽度收敛，不再溢出视口。
-  - **窄屏布局**：宽度不超过 860px 时，图表与列表改为上下排列。
-- **工作区选择支持搜索**：设置页记忆浏览器与仪表盘页的工作区选择改为可搜索的组合框，按工作区名称、路径或 id 过滤（不区分大小写），支持键盘上下移动、Home/End、Enter 选择与 Esc 关闭，含 ARIA combobox / listbox 语义。
-- **文档与预览图**：README 新增「界面预览」并附上真实界面截图（`docs/preview/`）。
-- **测试**：自动化测试增至 **88 项**（新增 `test/workspace-picker.test.js`、`test/dashboard-interaction.test.js` 与无依赖渲染 harness），并在真实 DSH Desktop `0.4.0-rc.1`（`desktop` profile，本地 link 加载）中复核设置页与仪表盘界面。
-
-## 0.6.1 新增与变更
-
-- **记忆仪表盘先选工作区**：进入仪表盘后，先从工作区下拉框选择一个项目，再只展示该项目的汇总（活跃记忆数、衰减平均权重、固定数、已归档数）、遗忘曲线与活跃记忆列表；未选择时显示引导提示。切换工作区会重新加载对应数据，15 秒自动轮询与「刷新仪表盘」也只请求当前选择的工作区。
-- **视觉与动效**：仪表盘采用 DSH 主题色重绘卡片、渐变面积图、光晕与入场 / 曲线绘制动效，并尊重系统的 `prefers-reduced-motion` 设置。
-- **曲线悬停坐标**：鼠标在曲线上移动时，显示悬停点的时间坐标（按当前生效周期换算）与权重坐标，同时绘制参考线和高亮点；鼠标移出曲线后提示立即消失。悬停仅用于查看，不计为复习。
-- **`/dashboard` 按工作区过滤**：`GET /api/rgdsgz/dsh-memory/dashboard?workspaceId=<id>` 只返回选中的工作区；不传参数仍返回全部工作区。
-
-## 0.6.0 新增与变更
-
-- **默认启用的遗忘曲线**：不再按“活跃条数写满就移入归档”的旧规则管理活跃区。每条活跃记忆都从写入时刻起按配置的完整周期衰减，未在周期内复习的未固定记忆在到期结算时自动移入归档区；遗忘曲线没有关闭开关，也没有旧的条数上限设置。固定记忆永不被自动遗忘，复习会把曲线位置回拨；从归档恢复的记忆从满权重重新计时。归档（到期或手动）只保存在 `$DSH_HOME/storages/dsh-memory/workspaces/<workspaceId>/archive/` 内。
-- **记忆仪表盘**：设置页右上角新增「记忆仪表盘」入口，可与设置视图切换。仪表盘先选择工作区，再展示该工作区同步后的活跃记忆衰减曲线、权重、剩余时间与固定标记，并每 15 秒自动刷新；详见「[设置页面](#设置页面)」。
-- **设置页**：新增「记忆周期与复习」区块，包含「记忆周期」（7 / 14 / 28 天，默认 14 天）与「每次复习的回拨幅度」（1/8、1/4、1/3 个周期，默认 1/4）；修复新建 / 关闭记忆按钮。设置页不提供问号悬停提示，字段下方的简短说明加上本文档的 [常见问题](#常见问题) 就是统一的解释入口。
-- **临时短周期验证**：插件配置新增隐藏设置 `verificationCycleSeconds`（整数 10–600 秒，默认 0 关闭），用于临时以秒级周期验证遗忘曲线，开启后优先于 `memoryCycleDays`。仅用于验证 / 测试，不是普通用户的日常选项。
-- **协议**：自 0.6.0 起协议为 **GPL-3.0-only**（GNU General Public License v3.0 only）。旧版本发布时附带的协议保持不变，见 [License](#license)。
-
-## 版本历史
-
-以下为已经发布的版本记录。
-
-### 0.5.1 修复
-
-- **批量按钮按适用动作计数与启用**：选中记忆后，批量操作只统计并执行当前真正适用的条目。例如所选全部是活跃记忆时，“恢复所选”显示 0 并禁用；已固定的记忆不计入“固定所选”，未固定的记忆不计入“取消固定所选”；客户端只向批量接口提交适用的 id，避免对已归档或已固定记忆重复操作却提示成功。
-- **批量结果提示紧邻工具条**：批量成功与失败反馈显示在批量工具栏内、触发按钮正下方，即使批量操作使当前列表为空也仍然保留，不再被长列表推到屏幕外；失败提示使用 `alert` 语义，批量工具条带分组名称。
-- **切换细节**：详情加载期间弱化上一条详情的选中样式；全选复选框支持半选状态；英文批量提示改为自然表达。
-
-### 0.5.0 新增
-
-- **批量操作**：在设置页勾选多条记忆后，可一次批量**归档 / 恢复 / 固定 / 取消固定 / 删除**，以及**保存所选到文件**（导出 / 备份，保留完整正文、状态与元数据）。所有批量动作通过单个 `POST /api/rgdsgz/dsh-memory/memories/batch` 请求完成；每条记忆独立处理并返回成功 / 失败明细，个别 id 缺失或非法不会回滚已成功的条目。批量删除需要二次确认；批量恢复不再受条数限制，恢复后的活跃记忆从满权重重新计时。
-- **切换记忆不再闪烁**：在列表中点击另一条记忆时保留当前列表和详情区，不再先清空成“加载中”或空状态；新详情到达后直接替换。过期详情响应按工作区与请求序号丢弃，快速连续点击时只显示最后一次选择。
-- **工作区切换竞态修复**：快速切换工作区时，旧工作区的列表、详情、批量选择与操作提示不会覆盖新工作区；旧请求的忙碌 / 错误状态只在原工作区清除，已过期的刷新也不会把选择切回旧工作区。详情加载期间编辑区禁用，避免把旧内容误保存到新选中的记忆。
-- **测试**：新增批量接口（部分失败、跨工作区隔离、非法请求）以及客户端静态回归断言（当时共 38 项；0.5.1 补充按适用动作计数、过滤与就地提示的回归断言）。
-
-### 0.4.0 新增
-
-- **归档 / 删除对助手真正不可见**：
-  - `memory_search`、`memory_read`、`memory_list` 只返回活跃记忆；归档或已删除的记忆不会再被找回。`memory_list` 不再提供 `state` 参数。
-  - `memory_save` 只能新建或更新活跃记忆；传入归档记忆的 id、或使用与归档记忆相同的标题都会被拒绝，提示用户到设置页恢复或删除。归档记忆不会因为回忆对话被自动“复活”。
-  - 语义检索（`session-model` 与 `custom-api`）的候选只来自活跃记忆，系统提示也不注入归档内容。
-  - 设置页仍保留活跃 / 归档 / 全部视图，用户可以在此查看、编辑、**恢复**或删除归档记忆；这是唯一恢复入口。
-- **自动摘要不会把回忆重新写成记忆**：
-  - 调用过 `memory_save` 的回合、工具调用全部是 `memory_*` 的记忆查询回合、只包含回忆问句（如“你记得我要求过什么吗”“what did I ask you to remember”）的回合，会跳过自动摘要并推进游标，避免同一段对话被重复总结。
-  - 混合了编程等正常工作的回合仍会正常总结；摘要提示要求只提取本轮新产生的事实，禁止复述历史对话或记忆工具里读到的内容。
-  - 摘要模型返回未知 / 已归档 / 已删除 id 时忽略该条，不会创建新记忆；标题与归档记忆重名时也不会合并恢复旧条。
-- **测试**：新增归档隐藏、删除后不再召回、归档 id / 标题不能被 `memory_save` 复活、回忆问句跳过摘要、语义候选不含归档记忆、混合工作总结仍正常等回归测试（共 35 项）。
-
-### 0.3.0 新增
-
-- **语义检索显式开关（默认关闭）**：`semanticSearchEnabled` 默认 `false`；关闭时 `memory_search` 不调用任何模型或 API，结果只来自本地关键词检索。即使已经填写自定义 Embeddings 地址和模型，也必须显式开启才生效。
-- **两种语义检索来源**：`semanticSearchMode` 可选 `session-model`（默认）或 `custom-api`。
-  - `session-model`：每次 `memory_search` 通过 DSH 的 `ctx.llm` 调用**该会话当前选择的模型**；读取 `agent.model.current()`，同一会话中途切换模型后，下一次搜索立即跟随新模型，无需重新保存设置。这是对有限候选记忆的文本相关性重排，不要求模型是 embedding 模型，也不需要额外密钥。
-  - `custom-api`：继续使用兼容 OpenAI 的 Embeddings 接口、向量缓存与关键词 + 余弦相似度混合排序；Embedding 提供方、Base URL、模型、超时和 API Key 在设置页配置。
-- **安全与降级**：会话模型模式只发送搜索词与受限的候选记忆片段，并在系统提示中要求把记忆内容当作数据、不执行其中的指令；模型未选择、超时、返回无法解析或调用失败时返回关键词结果并在 `semantic.status = "error"` 说明原因。设置页的搜索框只在 `custom-api` 已就绪时提供语义搜索，`session-model` 模式的语义检索只在会话工具内使用。
-
-### 0.2.0 引入并延续的能力
-
-- **设置页记忆管理**：支持选择工作区、查看活跃 / 归档 / 全部、按类型或搜索过滤、新建 / 编辑 / 删除 / 归档 / 恢复 / 固定，并显示当前工作区的活跃、归档、固定数量与语义检索状态。
-- **归档区**：归档记忆保存在 `archive/`，不进入提示索引，也不会被助手工具检索、读取或自动摘要；用户在设置页恢复或删除。0.6.0 起，归档可以由遗忘曲线到期触发，也可以由用户手动归档。
-- **固定（Pin）**：固定的记忆在提示索引中排在最前，并且永不被遗忘曲线自动归档。
-- **语义检索（可选）**：默认关闭，支持会话模型重排或自定义 Embeddings 两种来源，详见下文「[语义检索（可选）](#语义检索可选)」。
-- **导出 / 导入**：设置页勾选记忆导出为 JSON；导入时按 id 与标题检查冲突，可选跳过或覆盖；导出内容含完整正文、状态与元数据（不含 embedding 缓存、API Key 和遗忘曲线进度）。
-- **未新增 `memory_delete` 工具**：删除只在设置页面中提供，避免 Agent 在对话中无确认地销毁记忆。
+各版本的功能变更与发布说明统一记录在 [GitHub Releases](https://github.com/rgdsgz/dsh-memory/releases)。README 只保留当前功能与使用说明，不再重复堆叠历史版本列表。
 
 ## 工作原理
 
