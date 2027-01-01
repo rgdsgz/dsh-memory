@@ -2,6 +2,14 @@
 
 本文件记录 `@rgdsgz/dsh-memory` 的用户可见变更。版本号遵循语义化版本。
 
+## 0.7.4 — 2027-01-01
+
+- 仅扩展兼容性声明：`engines.dsh` 改为 `>=0.0.0-0 <=0.4.1-alpha.2`，新增兼容 `0.4.1-alpha.1` 与 `0.4.1-alpha.2`；未包含功能变更。
+
+### English summary (0.7.4)
+
+Compatibility-only release: `engines.dsh` now reads `>=0.0.0-0 <=0.4.1-alpha.2`, adding `0.4.1-alpha.1` and `0.4.1-alpha.2` to the supported range. No functional changes.
+
 ## 0.7.3 — 2026-12-31
 
 ### 新增与变更
