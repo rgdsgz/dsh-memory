@@ -21,6 +21,11 @@ import { currentModelSelection } from './lib/session-semantic.js'
 import { createSupplementManager } from './lib/supplement.js'
 import { createMemoryTools } from './lib/tools.js'
 import { registerMemoryRoutes } from './lib/web.js'
+import {
+  DEFAULT_RECALL_WEIGHTING,
+  RECALL_WEIGHTING_OPTIONS,
+  normalizeRecallWeighting,
+} from './lib/recall.js'
 
 export const name = 'dsh-memory'
 export const inject = ['tools', 'systemPrompt', 'workspaceRegistry', 'llm', 'webServer', 'sessionQuery', 'agents']
@@ -45,6 +50,10 @@ export const Config = z.object({
     .max(VERIFICATION_CYCLE_SECONDS_MAX)
     .default(DEFAULT_VERIFICATION_CYCLE_SECONDS)
     .description(`Temporary verification override. When set to an integer from ${VERIFICATION_CYCLE_SECONDS_MIN} to ${VERIFICATION_CYCLE_SECONDS_MAX}, the forgetting cycle uses this many seconds instead of memoryCycleDays; 0 disables the override.`)
+    .volatile(),
+  recallWeighting: z.union([...RECALL_WEIGHTING_OPTIONS])
+    .default(DEFAULT_RECALL_WEIGHTING)
+    .description('How strongly a memory\'s current weight (recall strength) influences recall priority: 0 disables the weight term, 0.15 weak, 0.25 standard, 0.5 strong. The recall activation is normalized relevance + recallWeighting * ln(weight).')
     .volatile(),
   semanticSearchEnabled: z.boolean()
     .default(false)
@@ -106,6 +115,7 @@ export function readMemoryConfig(config = {}) {
     memoryCycleDays: normalizeMemoryCycleDays(readConfig(config, 'memoryCycleDays')),
     reviewBackFraction: normalizeReviewBackFraction(readConfig(config, 'reviewBackFraction')),
     verificationCycleSeconds: normalizeVerificationCycleSeconds(readConfig(config, 'verificationCycleSeconds')),
+    recallWeighting: normalizeRecallWeighting(readConfig(config, 'recallWeighting')),
     semanticSearchEnabled: readConfig(config, 'semanticSearchEnabled') === true,
     semanticSearchMode: readConfig(config, 'semanticSearchMode') === 'custom-api' ? 'custom-api' : 'session-model',
     embeddingProvider: readConfig(config, 'embeddingProvider') ?? 'none',

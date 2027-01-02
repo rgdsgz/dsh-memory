@@ -12,10 +12,16 @@ window.__ModuleLoader__.load({
     const DEFAULT_REVIEW_BACK = 0.25
     const MEMORY_CYCLE_OPTIONS = [7, 14, 28]
     const REVIEW_BACK_OPTIONS = [1 / 8, 1 / 4, 1 / 3]
+    const DEFAULT_RECALL_WEIGHTING = 0.25
+    const RECALL_WEIGHTING_OPTIONS = [0, 0.15, 0.25, 0.5]
     const DEFAULT_TIMEOUT_MS = 20000
     const normalizeReviewBack = value => {
       const numeric = Number(value)
       return REVIEW_BACK_OPTIONS.find(option => Math.abs(option - numeric) < 1e-9) ?? DEFAULT_REVIEW_BACK
+    }
+    const normalizeRecallWeighting = value => {
+      const numeric = Number(value)
+      return RECALL_WEIGHTING_OPTIONS.find(option => Math.abs(option - numeric) < 1e-9) ?? DEFAULT_RECALL_WEIGHTING
     }
 
     const styles = {
@@ -878,6 +884,12 @@ window.__ModuleLoader__.load({
         retentionReviewQuarter: '1/4 of the cycle (default)',
         retentionReviewThird: '1/3 of the cycle',
         retentionReviewHint: 'A successful review moves the memory back along its curve by this fraction of the selected cycle. Reviews are memory_search hits returned to the assistant, memory_read calls, and memory_save updates; automatic prompt injection and settings-page browsing do not count.',
+        recallWeightingLabel: 'Recall weighting',
+        recallWeightingOff: 'Off — relevance only',
+        recallWeightingWeak: 'Weak (0.15)',
+        recallWeightingStandard: 'Standard (0.25, default)',
+        recallWeightingStrong: 'Strong (0.5)',
+        recallWeightingHint: 'How strongly a memory’s current weight (recall strength) affects which memories surface first: recall activation = normalized relevance + β × ln(weight). Higher β makes strong memories easier to recall; 0 restores pure relevance ranking. Weight reflects memory strength, not truth or importance. Prompt index order, memory_search results, memory_read and memory_list all show the current weight; the settings-page memory search stays relevance-only.',
         embeddingHeading: 'Semantic search',
         embeddingNote: 'Off by default: when disabled, search only uses local keyword matching. When enabled, choose either the model currently selected in each session (through DSH, synced live) or a custom OpenAI-compatible embeddings API. With semantic search on, the query and candidate memory excerpts are sent to the selected model or API; with it off, nothing is sent.',
         semanticEnabledLabel: 'Enable semantic search',
@@ -1206,6 +1218,12 @@ window.__ModuleLoader__.load({
         retentionReviewQuarter: '1/4 个周期（默认）',
         retentionReviewThird: '1/3 个周期',
         retentionReviewHint: '成功复习会把记忆沿曲线往回移动所选周期的一个比例。计入复习的操作是：memory_search 最终返回给助手的命中、成功 memory_read，以及 memory_save 更新；系统提示自动注入和设置页浏览搜索不计入复习。',
+        recallWeightingLabel: '回忆权重',
+        recallWeightingOff: '关闭（只看相关性）',
+        recallWeightingWeak: '弱（0.15）',
+        recallWeightingStandard: '标准（0.25，默认）',
+        recallWeightingStrong: '强（0.5）',
+        recallWeightingHint: '记忆当前权重（回忆强度）在多大程度上影响谁先被想起：回忆激活度 = 归一化相关度 + β × ln(权重)。β 越大，权重高的记忆越容易被想起；设为 0 恢复纯相关性排序。权重代表记忆强度，不代表真实性或内容重要性。系统提示索引顺序、memory_search 结果、memory_read 与 memory_list 都会显示当前权重；设置页里的记忆搜索仍只看相关性。',
         embeddingHeading: '语义检索',
         embeddingNote: '默认关闭；关闭时只使用本地关键词检索。开启后可选择“当前会话模型”（通过 DSH 调用并实时同步模型切换）或“自定义 API 模型与接口”（OpenAI 兼容的 Embeddings 服务）。开启后，搜索词和候选记忆片段会发送给所选模型或接口；关闭后不会发送。',
         semanticEnabledLabel: '启用语义检索',
@@ -1638,6 +1656,7 @@ window.__ModuleLoader__.load({
             autoSummarize: true,
             memoryCycleDays: DEFAULT_MEMORY_CYCLE_DAYS,
             reviewBackFraction: DEFAULT_REVIEW_BACK,
+            recallWeighting: DEFAULT_RECALL_WEIGHTING,
             semanticSearchEnabled: false,
             semanticSearchMode: 'session-model',
             embeddingProvider: 'none',
@@ -1745,6 +1764,7 @@ window.__ModuleLoader__.load({
               autoSummarize: value.autoSummarize !== false,
               memoryCycleDays: MEMORY_CYCLE_OPTIONS.includes(cycle) ? cycle : DEFAULT_MEMORY_CYCLE_DAYS,
               reviewBackFraction: normalizeReviewBack(value.reviewBackFraction),
+              recallWeighting: normalizeRecallWeighting(value.recallWeighting),
               semanticSearchEnabled: value.semanticSearchEnabled === true,
               semanticSearchMode: value.semanticSearchMode === 'custom-api' ? 'custom-api' : 'session-model',
               embeddingProvider: value.embeddingProvider === 'openai-compatible' ? 'openai-compatible' : 'none',
@@ -2273,6 +2293,7 @@ window.__ModuleLoader__.load({
               ? Number(settings.memoryCycleDays)
               : DEFAULT_MEMORY_CYCLE_DAYS
             const reviewBack = normalizeReviewBack(settings.reviewBackFraction)
+            const recallWeighting = normalizeRecallWeighting(settings.recallWeighting)
             const timeout = Number(settings.embeddingTimeoutMs)
             if (!Number.isInteger(timeout) || timeout < 1000 || timeout > 120000) {
               setSettingsError(t('errTimeout'))
@@ -2297,6 +2318,7 @@ window.__ModuleLoader__.load({
               { op: 'set', path: ['autoSummarize'], value: Boolean(settings.autoSummarize) },
               { op: 'set', path: ['memoryCycleDays'], value: cycle },
               { op: 'set', path: ['reviewBackFraction'], value: reviewBack },
+              { op: 'set', path: ['recallWeighting'], value: recallWeighting },
               { op: 'set', path: ['semanticSearchEnabled'], value: semanticEnabled },
               { op: 'set', path: ['semanticSearchMode'], value: semanticMode },
               { op: 'set', path: ['embeddingProvider'], value: provider },
@@ -4343,6 +4365,22 @@ window.__ModuleLoader__.load({
               ),
               ),
               h('div', { style: s.hint }, t('retentionReviewHint')),
+              h('label', { style: s.field },
+                h('span', { style: s.labelText }, t('recallWeightingLabel')),
+                h('select', {
+                  value: String(settings.recallWeighting),
+                  disabled: settingsDisabled,
+                  onChange: event => setSettings(previous => ({ ...previous, recallWeighting: Number(event.target.value) })),
+                  style: selectStyle,
+                },
+                  RECALL_WEIGHTING_OPTIONS.map(option => h('option', { key: String(option), value: String(option), style: optionStyle },
+                    option === 0 ? t('recallWeightingOff')
+                      : option === 0.15 ? t('recallWeightingWeak')
+                      : option === 0.25 ? t('recallWeightingStandard')
+                      : t('recallWeightingStrong'))),
+                ),
+              ),
+              h('div', { style: s.hint }, t('recallWeightingHint')),
               Number(apiMeta.retention?.verificationCycleSeconds) > 0 && h('div', { style: s.warn },
                 tf('retentionVerificationActive', { seconds: Number(apiMeta.retention.verificationCycleSeconds) }),
               ),

@@ -355,7 +355,8 @@ test('the prompt context is a compact generated index and can be truncated', (t)
   const rendered = renderMemoryContext(store, workspace)
   assert.match(rendered, /## Workspace memory \(dsh-memory\)/)
   assert.match(rendered, /Prompt Project/)
-  assert.match(rendered, new RegExp('\\[' + memory.id + '\\] Release convention'))
+  assert.match(rendered, new RegExp('\\[' + memory.id + '\\] \\(project\\) Release convention'))
+  assert.match(rendered, /\(weight 100%, updated \d{4}-\d{2}-\d{2}\)/)
   assert.match(rendered, /memory_search/)
   assert.match(rendered, /Never store passwords/i)
   assert.match(rendered, /memory_save immediately/)
@@ -863,10 +864,10 @@ test('native select controls and option popups use opaque DSH theme colors', () 
   // The workspace pickers (settings and dashboard hero) are searchable
   // comboboxes instead of native selects; the remaining selects are filters,
   // sorters, and the memory supplement workspace/provider/model fields.
-  assert.equal((clientSource.match(/h\('select'/g) || []).length, 10)
-  assert.equal((clientSource.match(/style: selectStyle/g) || []).length, 10)
-  assert.equal((clientSource.match(/h\('option'/g) || []).length, 19)
-  assert.equal((clientSource.match(/style: optionStyle/g) || []).length, 19)
+  assert.equal((clientSource.match(/h\('select'/g) || []).length, 11)
+  assert.equal((clientSource.match(/style: selectStyle/g) || []).length, 11)
+  assert.equal((clientSource.match(/h\('option'/g) || []).length, 20)
+  assert.equal((clientSource.match(/style: optionStyle/g) || []).length, 20)
 })
 
 test('memory dashboard requires a workspace selection and draws the star-map topology with a per-memory curve', () => {

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "DSH Memory",
-    "description": "Local workspace memory shared by sessions in the same DSH Desktop workspace.",
+    "description": "Local, workspace-scoped long-term memory for DSH Desktop: Markdown storage, power-law forgetting with review rollback, ACT-R-style weight-driven human-like recall, pinned and archived tiers, automatic summaries via the current session model, memory supplement, export/import, and opt-in semantic search.",
     "detail": "docs/DETAIL.md"
   }
 }

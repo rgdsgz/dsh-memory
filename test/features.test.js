@@ -97,6 +97,7 @@ test('plugin config exposes forgetting curve and optional embedding settings', (
     memoryCycleDays: 14,
     reviewBackFraction: 0.25,
     verificationCycleSeconds: 0,
+    recallWeighting: 0.25,
     semanticSearchEnabled: false,
     semanticSearchMode: 'session-model',
     embeddingProvider: 'none',
@@ -110,6 +111,7 @@ test('plugin config exposes forgetting curve and optional embedding settings', (
     memoryCycleDays: 28,
     reviewBackFraction: 0.125,
     verificationCycleSeconds: 30,
+    recallWeighting: 0.5,
     semanticSearchEnabled: true,
     semanticSearchMode: 'custom-api',
     embeddingProvider: 'openai-compatible',
@@ -121,12 +123,14 @@ test('plugin config exposes forgetting curve and optional embedding settings', (
   assert.equal(custom.memoryCycleDays.get(), 28)
   assert.equal(custom.reviewBackFraction.get(), 0.125)
   assert.equal(custom.verificationCycleSeconds.get(), 30)
+  assert.equal(custom.recallWeighting.get(), 0.5)
   assert.equal(custom.semanticSearchEnabled.get(), true)
   assert.equal(custom.semanticSearchMode.get(), 'custom-api')
   assert.equal(custom.embeddingProvider.get(), 'openai-compatible')
   assert.equal(readMemoryConfig(custom).embeddingApiKey, 'sk-test')
   assert.equal(readMemoryConfig(custom).semanticSearchEnabled, true)
   assert.equal(readMemoryConfig(custom).verificationCycleSeconds, 30)
+  assert.equal(readMemoryConfig(custom).recallWeighting, 0.5)
   assert.equal(resolveMemoryCycleMs(readMemoryConfig(custom)), 30_000)
   assert.equal(normalizeVerificationCycleSeconds(9), 0)
   assert.equal(normalizeVerificationCycleSeconds(601), 0)
@@ -142,6 +146,7 @@ test('plugin config exposes forgetting curve and optional embedding settings', (
   assert.throws(() => PluginConfig({ semanticSearchMode: 'other' }))
   assert.throws(() => PluginConfig({ verificationCycleSeconds: -1 }))
   assert.throws(() => PluginConfig({ verificationCycleSeconds: 601 }))
+  assert.throws(() => PluginConfig({ recallWeighting: 0.3 }))
 })
 
 test('the forgetting curve archives unreviewed memories and reviews move them back', (t) => {

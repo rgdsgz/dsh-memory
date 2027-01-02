@@ -2,6 +2,22 @@
 
 本文件记录 `@rgdsgz/dsh-memory` 的用户可见变更。版本号遵循语义化版本。
 
+## 0.7.5 — 2027-01-02
+
+### 新增与变更
+
+- **权重驱动的类人回忆优先级**：`memory_search` 现在按「归一化相关度 + β × ln(当前记忆权重)」排序（`recallWeighting`，默认 0.25），覆盖关键词、会话模型重排与自定义 API 三条检索路径；结果新增 `relevance`、`weight` 字段，`score` 为最终回忆激活度。权重越高的记忆越容易被排到前面，但明显更强的相关性匹配仍可胜出；权重只代表记忆保留强度，不代表真实性或内容重要性。
+- **设置页「回忆权重」**：新增四档选项——关闭（0，恢复纯相关性排序）、弱（0.15）、标准（0.25，默认）、强（0.5）。
+- **提示索引与工具权重展示**：系统提示上下文中的活跃索引改为固定记忆优先、其余按当前权重降序（并列按最近更新），每行显示类型、权重百分比与更新日期；`memory_read` 返回并显示权重；`memory_list` 按权重排序并显示权重。设置页里的工作区记忆搜索仍只按相关性。
+- **探索保护与复习反馈**：`limit` ≥ 2 时结果始终保留一条纯相关性最高的命中，避免低权重但强匹配的记忆被权重挤出；命中返回仍计为复习并回拨权重。会话模型语义重排的候选补位改为按权重优先（并列按最近更新）。
+- **修复**：工作区卡片、仪表盘拓扑中心、归档区、记忆补充与导出使用的本地目录改为从 DSH 默认环境解析真实磁盘路径（`defaultEnvironmentId` → `environments.mainDirectory` / 目录资源；旧 `workspace.path` 仍作兼容回退）；修复仪表盘同时挂载 15 秒固定 interval 与倒计时两个刷新定时器导致每 15 秒重复请求 `/dashboard` 的问题，手动刷新会重置倒计时。
+- **文档与市场信息**：README、`docs/DETAIL.md` 同步新行为；新增 `screenshots.json` 列出 4 张预览图供插件市场展示；`package.json` 与中英文 `locale` 简介更新，突出技术特点与记忆规则。
+- **测试**：自动化测试 115 项全部通过（新增 `test/recall.test.js`）。
+
+### English summary (0.7.5)
+
+Version 0.7.5 adds weight-driven, human-like recall priority: `memory_search` and all hybrid search paths rank by recall activation `relevance + beta * ln(weight)`, where `beta` is the new "Recall weighting" setting (0 off, 0.15 weak, 0.25 standard default, 0.5 strong). Results include `relevance`, `weight` and a combined `score`; when `limit >= 2` one pure-relevance leader is kept as an exploration slot. The prompt index orders pinned memories first and then by weight descending with weight percentages; `memory_read` displays weight and `memory_list` sorts by it, while the settings-page management search stays relevance-only. Semantics rerank candidates fill by weight. This release also resolves workspace paths from DSH's default environment, removes the duplicate dashboard auto-refresh timer, adds `screenshots.json` for storefront previews, and updates package/locale descriptions. All 115 automated tests pass.
+
 ## 0.7.4 — 2027-01-01
 
 - 仅扩展兼容性声明：`engines.dsh` 改为 `>=0.0.0-0 <=0.4.1-alpha.2`，新增兼容 `0.4.1-alpha.1` 与 `0.4.1-alpha.2`；未包含功能变更。

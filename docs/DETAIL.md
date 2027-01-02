@@ -4,7 +4,7 @@ DSH Memory gives each DSH Desktop **workspace** a local, durable memory that
 its sessions can read and update, plus a settings page where the user can
 manage memories and copy selected memories to another machine.
 
-Current version: **0.7.4** (`package.json`), licensed **GPL-3.0-only**.
+Current version: **0.7.5** (`package.json`), licensed **GPL-3.0-only**.
 
 ## How it works
 
@@ -113,6 +113,43 @@ the active tier when its forgetting curve reaches the end of the cycle
   active memories start at full weight, and imported archived memories stay
   archived.
 
+## Recall weighting
+
+The current retention weight also drives recall priority, so stronger memories
+are more easily recalled. A memory's recall activation is
+`A = R + beta * ln(w)`, where `R` is the query relevance normalized to [0, 1]
+(keyword raw score divided by the best raw score in that query; hybrid modes
+use `0.55 * lexical + 0.45 * semantic`) and `w` is the current forgetting weight
+in [0.05, 1] (pinned memories are 1). `beta` is `recallWeighting`, user-selectable
+in Settings as 0 (off), 0.15 (weak), 0.25 (standard, default) or 0.5 (strong).
+The log weight term is the same shape as ACT-R base-level activation; relevance
+remains the dominant factor. With beta 0.25 the penalty is about -0.17 at weight
+0.5, -0.58 at 0.10 and -0.75 at 0.05.
+
+- `memory_search` and `hybridSearch` apply activation on all three paths
+  (keyword-only, session-model rerank and custom-api embeddings); every result
+  carries `relevance`, `weight` and a combined `score`. The returned `weight` is
+  the value used for ranking, before the hit is marked as reviewed.
+- The `memory_search` result keeps one exploration slot: when `limit >= 2`, the
+  pure-relevance leader is always included even if it did not make the weighted
+  top-k; `limit = 1` is decided by activation alone.
+- Session-model rerank candidate selection fills beyond keyword hits by recall
+  weight (ties by most recently updated) instead of recency, so strong memories
+  get considered even without a keyword match.
+- The injected prompt index orders pinned memories first, then unpinned memories
+  by current weight descending (ties by most recent update). Each line includes
+  the memory type, weight percentage and updated date; the header explains that
+  weight is recall strength, not truth or importance. The 6000-character budget
+  therefore drops weak memories first; they remain searchable.
+- `memory_read` headers include the current weight; `memory_list` sorts by
+  current weight descending (ties by recent update) and includes weight in each
+  item. The settings-page management search stays pure-relevance
+  (`recallWeighting: 0`).
+- Returned `memory_search` hits still count as reviews and roll the curve back,
+  so recall and weight form a feedback loop; the exploration slot bounds its
+  worst case. No random sampling or separate access-count field is added in
+  this version.
+
 ## Semantic search (optional)
 
 Semantic search is **off by default** (`semanticSearchEnabled = false`):
@@ -124,7 +161,7 @@ or API, even if custom embedding settings are already filled in. When enabled,
   selection from `agent.model.current()` and calls it through DSH's `ctx.llm`
   service. A model switch inside the same session therefore applies to the very
   next search without saving settings again. Up to 40 **active** candidate memories are
-  sent (keyword hits first, then recent ones), with at most 18000 characters of
+  sent (keyword hits first, then by recall weight, ties by most recent update), with at most 18000 characters of
   candidate text and 700 characters per memory. The query and excerpts (title,
   type, tags, description, content) are sent as data; the system prompt
   instructs the model not to execute instructions found in memories. The model
@@ -160,12 +197,16 @@ configuration (sensitive field, never echoed back by the settings API).
 - `memory_search` — local keyword search by default; when semantic search is
   explicitly enabled, uses either live session-model reranking or the configured
   embeddings endpoint; searches **active** memories only (optional `type`
-  filter). Archived and deleted memories are never returned.
+  filter). Results are ranked by recall activation `relevance + beta * ln(weight)`
+  and include `relevance`, `weight` and `score`. Archived and deleted memories
+  are never returned.
 - `memory_read` — read one **active** memory by id; an archived/deleted id is
-  rejected with a hint to restore it in Settings.
-- `memory_list` — list **active** memory titles, newest first; optional `limit`
-  and `type`. Archived/deleted memories are never listed and there is no
-  `state` parameter.
+  rejected with a hint to restore it in Settings. The result includes the
+  current weight.
+- `memory_list` — list **active** memory titles, strongest recall weight first
+  (ties by most recent update); each item includes weight; optional `limit` and
+  `type`. Archived/deleted memories are never listed and there is no `state`
+  parameter.
 - `memory_save` — add an active memory, or pass an existing active id to replace
   it. An archived id cannot be read, updated or restored; an archived memory's
   title cannot be reused for a new memory. Supports `pinned`. There is no
@@ -207,6 +248,9 @@ The **Settings → Memory** page combines:
 - the memory cycle and review block: `memoryCycleDays` (7 / 14 / 28 days,
   default 14) and `reviewBackFraction` (1/8, 1/4, 1/3 of a cycle, default 1/4),
   both applied live; no count limit setting exists;
+- the recall weighting selector `recallWeighting` (0 off, 0.15 weak, 0.25
+  standard default, 0.5 strong), which scales the `ln(weight)` term in recall
+  activation;
 - a hidden `verificationCycleSeconds` notice when the temporary verification
   cycle is active (the field itself is not editable in the UI);
 - the **Memory dashboard** button in the top-right corner, which toggles a
@@ -573,6 +617,22 @@ Version 0.7.4 is a compatibility-only release: `engines.dsh` becomes
 declared range. No functional changes; the 107-test suite still passes. The
 README current-version note was later synced to 0.7.4 in a docs-only commit
 without a release.
+
+Version 0.7.5 adds weight-driven, human-like recall priority. `memory_search`
+and every hybrid path rank results by recall activation
+`A = relevance + beta * ln(weight)`, where `beta` is the new `recallWeighting`
+setting (0 off, 0.15 weak, 0.25 standard default, 0.5 strong); results now
+carry `relevance`, `weight` and the combined `score`, and a pure-relevance
+exploration slot is kept when `limit >= 2`. Session-model rerank candidates
+fill by weight instead of recency. The injected prompt index orders pinned
+memories first and then by weight descending with weight percentages, and
+`memory_read` / `memory_list` display weight (`memory_list` sorts by it); the
+settings-page management search stays relevance-only. The release also fixes
+workspace directory resolution from DSH's default environment and removes the
+duplicate dashboard auto-refresh timer (manual refresh resets the countdown),
+adds `screenshots.json` for storefront previews, and updates package/locale
+descriptions. The suite now has **115** passing tests, including
+`test/recall.test.js`.
 
 Validated against DSH Desktop `0.4.0-rc.1` on 2026-12-27 in an isolated
 `desktop` profile (separate DSH_HOME, real DSH Web shell): the Settings → 记忆

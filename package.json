@@ -1,7 +1,7 @@
 {
   "name": "@rgdsgz/dsh-memory",
-  "version": "0.7.4",
-  "description": "Local, workspace-scoped persistent memory for DeepSeek Harness Desktop.",
+  "version": "0.7.5",
+  "description": "Local, workspace-scoped long-term memory for DSH Desktop: Markdown storage, power-law forgetting with review rollback, ACT-R-style weight-driven human-like recall, pinned and archived tiers, automatic summaries via the current session model, memory supplement, export/import, and opt-in semantic search.",
   "license": "GPL-3.0-only",
   "author": "rgdsgz",
   "homepage": "https://github.com/rgdsgz/dsh-memory#readme",
@@ -39,6 +39,7 @@
     "cordis.patch.yml",
     "locale/*.json",
     "docs",
+    "screenshots.json",
     "icon.svg",
     "README.md",
     "CHANGELOG.md",
