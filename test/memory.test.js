@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
-import { findWorkspaceForSession, resolveEligibleWorkspace, sessionCreatedAt } from '../lib/context.js'
+import { findWorkspaceForSession, resolveEligibleWorkspace, sessionCreatedAt, workspaceDirectory } from '../lib/context.js'
 import { MEMORY_INDEX, MemoryStore, defaultDataDir, normalizeMemoryId } from '../lib/store.js'
 import { renderMemoryContext } from '../lib/prompt.js'
 import { createMemoryTools } from '../lib/tools.js'
@@ -112,6 +112,46 @@ test('only sessions created after install and attached to a workspace are eligib
     { ok: false, reason: 'no-created-at' },
   )
   assert.deepEqual(resolveEligibleWorkspace(registry, store, null), { ok: false, reason: 'no-session' })
+})
+
+test('workspace directory resolves from the default environment when workspace.path is absent', (t) => {
+  const { store } = makeStore(t, () => 10_000)
+  store.ensureState()
+  const environment = { resources: [{ kind: 'dir', path: 'D:\\E\\dsh-play' }] }
+  const registry = {
+    list: () => [{
+      id: 'ws-env',
+      title: 'dsh-play',
+      defaultEnvironmentId: 'env-1',
+      createdAt: '2026-12-27T15:00:47.714Z',
+      sessionIds: ['new'],
+    }],
+    environments: {
+      mainDirectory: id => {
+        if (id === 'env-1') return 'D:\\E\\dsh-play'
+        throw new Error('unknown environment')
+      },
+      get: id => (id === 'env-1' ? environment : undefined),
+    },
+  }
+  // Legacy shapes keep using workspace.path.
+  assert.equal(workspaceDirectory(registry, { path: 'D:\\legacy' }), 'D:\\legacy')
+  // New DSH workspaces resolve the main directory from their environment.
+  assert.equal(workspaceDirectory(registry, { defaultEnvironmentId: 'env-1' }), 'D:\\E\\dsh-play')
+  // The resource list is the fallback when mainDirectory is unavailable.
+  assert.equal(
+    workspaceDirectory({ environments: { get: id => (id === 'env-2' ? environment : undefined) } }, { defaultEnvironmentId: 'env-2' }),
+    'D:\\E\\dsh-play',
+  )
+  // Missing/unknown environments degrade to no path instead of throwing.
+  assert.equal(workspaceDirectory(registry, { defaultEnvironmentId: 'missing' }), '')
+  assert.equal(workspaceDirectory(null, { defaultEnvironmentId: 'env-1' }), '')
+  assert.equal(workspaceDirectory(registry, {}), '')
+  // The workspace snapshot stores the resolved directory.
+  const resolved = resolveEligibleWorkspace(registry, store, { id: 'new', header: { createdAt: 10_000 } })
+  assert.equal(resolved.ok, true)
+  const meta = JSON.parse(fs.readFileSync(path.join(store.workspaceDir('ws-env'), 'workspace.json'), 'utf8'))
+  assert.equal(meta.path, 'D:\\E\\dsh-play')
 })
 
 test('memory tools use the same eligibility gate and return schema-shaped values', async (t) => {

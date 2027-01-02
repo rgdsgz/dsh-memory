@@ -1206,3 +1206,22 @@ test('memory routes are registered as an authenticated prefix route', (t) => {
   assert.equal(rootDir.startsWith(os.tmpdir()), true)
   assert.equal(registerMemoryRoutes(null, {}), undefined)
 })
+
+test('workspace records and dashboard report the default environment directory', async (t) => {
+  const { store } = makeStore(t)
+  const workspace = { id: 'ws-env', title: 'dsh-play', defaultEnvironmentId: 'env-1', sessionIds: [] }
+  seedWorkspace(store, workspace)
+  const registry = {
+    list: () => [workspace],
+    environments: { mainDirectory: id => (id === 'env-1' ? 'D:\\E\\dsh-play' : '') },
+  }
+  const handler = createMemoryApiHandler({ store, workspaceRegistry: registry, getConfig: () => ({}) })
+  const workspaces = await callApi(handler, 'GET', '/workspaces')
+  assert.equal(workspaces.statusCode, 200, JSON.stringify(workspaces.body))
+  assert.equal(workspaces.body.workspaces.length, 1)
+  assert.equal(workspaces.body.workspaces[0].path, 'D:\\E\\dsh-play')
+  const dash = await callApi(handler, 'GET', '/dashboard?workspaceId=ws-env')
+  assert.equal(dash.statusCode, 200, JSON.stringify(dash.body))
+  assert.equal(dash.body.workspaces.length, 1)
+  assert.equal(dash.body.workspaces[0].path, 'D:\\E\\dsh-play')
+})

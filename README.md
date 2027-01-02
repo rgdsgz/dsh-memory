@@ -651,12 +651,12 @@ English: Bug reports and feature requests are welcome via the [issue forms](http
 
 ```sh
 npm install       # 仅需 devDependency @deepseek-ai/schemastery
-npm test          # 107 项全部通过
+npm test          # 109 项全部通过
 node --check index.js
 node --check client.js
 ```
 
-测试覆盖：存储 / frontmatter、搜索、安装边界与工作区归属、提示上下文、工具行为、对话提取、模型响应解析、摘要持久化，“明确要求记住”绕过 120 字符阈值、Embedding 配置解析与请求 / 向量缓存 / 混合检索与降级、语义检索默认关闭 / 会话模型实时切换 / 失败降级、导出导入跨存储往返 / 冲突策略 / 遗忘状态处理（导入活跃记忆从满权重开始、导入归档保持归档）、设置页 Web API 与路由注册、归档 / 删除记忆对助手检索 / 读取 / 列表 / 语义候选的隔离、归档 id 与归档标题不能被 `memory_save` 复活、回忆问句 / 手动保存 / 纯记忆查询跳过自动摘要、混合工作总结仍正常、摘要模型返回归档 id 或归档标题时不会恢复旧记忆、批量接口逐条独立处理与部分失败、批量适用性计数与过滤、就地成功 / 失败提示、切换记忆防闪烁与工作区竞态守卫的静态回归断言；以及遗忘曲线配置默认值与非法值拒绝（含 `verificationCycleSeconds` 范围校验与 `cycleMs` 优先级）、固定记忆保护、到期自动归档、复习按比例回拨与夹取、周期实时生效、从归档恢复重新计时、`retentionEpoch` 状态持久化与缺少旧字段时的迁移、短验证周期下的秒级衰减与复习回拨、`/dashboard` 接口的保留字段与时间推进后的权重变化、仪表盘按 `workspaceId` 过滤（含空工作区与未知工作区）。0.6.2 新增工作区选择器的过滤 / 键盘 / ARIA / 选中 / 外部关闭 / 禁用状态（`test/workspace-picker.test.js`，基于无依赖渲染 harness）。0.6.3 将 `engines.dsh` 的精确断言更新为 `>=0.3.0-rc.5 <0.4.0-0 || >=0.4.0-rc.2 <0.5.0-0`，无功能代码改动。**0.7.0** 重写 `test/dashboard-interaction.test.js`：幂律权重曲线（起点 100%、周期末 5% 残值、单调不增）、权重百分比的向下截断 / 四舍五入规则、会话臂布局与按最近更新时间排序、单会话大集合沿臂铺开、超出 7 条臂合并为「其他会话」、画布边界、空 / 非法数据不抛错、节点标签方向与缩短、标题搜索、类型 / 仅固定筛选、四种排序、只为选中记忆渲染曲线（未选中不画、固定记忆为 100% 水平线）、点击节点与列表项选中及点画布清除、中英文案齐全、星图玻璃样式作用域，以及不包含 `backdrop-filter` / 大范围动态模糊的回归断言；`test/memory.test.js` 同步更新 `/dashboard` 的 `curve` 字段（`exponent: 1`、`steepness: 19`、`residual: 0.05`）与 `originSessionId`。**0.7.3 记忆补充**新增 `test/supplement.test.js`，覆盖工作区资格（零活跃且零归档、排除归档 / 删除）、可用旧会话筛选（安装边界之前、跳过归档 / 子代理 / 侧边 / 补充会话与无创建时间）、模型列表文本过滤与不可用报错、直接模式分块摘要 / 每会话游标 / 统一锚点 / position 0 权重 1、partial 与取消、agent 模式 attachSession / markSupplementSession / followup / whenIdle / reanchor / dispose、supplement 会话自动摘要跳过，以及 `/supplement/*` 路由、状态码与中英文字典键。
+测试覆盖：存储 / frontmatter、搜索、安装边界与工作区归属、提示上下文、工具行为、对话提取、模型响应解析、摘要持久化，“明确要求记住”绕过 120 字符阈值、Embedding 配置解析与请求 / 向量缓存 / 混合检索与降级、语义检索默认关闭 / 会话模型实时切换 / 失败降级、导出导入跨存储往返 / 冲突策略 / 遗忘状态处理（导入活跃记忆从满权重开始、导入归档保持归档）、设置页 Web API 与路由注册、归档 / 删除记忆对助手检索 / 读取 / 列表 / 语义候选的隔离、归档 id 与归档标题不能被 `memory_save` 复活、回忆问句 / 手动保存 / 纯记忆查询跳过自动摘要、混合工作总结仍正常、摘要模型返回归档 id 或归档标题时不会恢复旧记忆、批量接口逐条独立处理与部分失败、批量适用性计数与过滤、就地成功 / 失败提示、切换记忆防闪烁与工作区竞态守卫的静态回归断言、工作区本地目录从 DSH 默认环境解析（旧 `workspace.path` 优先、环境缺失时降级为空）以及 `/workspaces` 与 `/dashboard` 返回解析后的目录；以及遗忘曲线配置默认值与非法值拒绝（含 `verificationCycleSeconds` 范围校验与 `cycleMs` 优先级）、固定记忆保护、到期自动归档、复习按比例回拨与夹取、周期实时生效、从归档恢复重新计时、`retentionEpoch` 状态持久化与缺少旧字段时的迁移、短验证周期下的秒级衰减与复习回拨、`/dashboard` 接口的保留字段与时间推进后的权重变化、仪表盘按 `workspaceId` 过滤（含空工作区与未知工作区）。0.6.2 新增工作区选择器的过滤 / 键盘 / ARIA / 选中 / 外部关闭 / 禁用状态（`test/workspace-picker.test.js`，基于无依赖渲染 harness）。0.6.3 将 `engines.dsh` 的精确断言更新为 `>=0.3.0-rc.5 <0.4.0-0 || >=0.4.0-rc.2 <0.5.0-0`，无功能代码改动。**0.7.0** 重写 `test/dashboard-interaction.test.js`：幂律权重曲线（起点 100%、周期末 5% 残值、单调不增）、权重百分比的向下截断 / 四舍五入规则、会话臂布局与按最近更新时间排序、单会话大集合沿臂铺开、超出 7 条臂合并为「其他会话」、画布边界、空 / 非法数据不抛错、节点标签方向与缩短、标题搜索、类型 / 仅固定筛选、四种排序、只为选中记忆渲染曲线（未选中不画、固定记忆为 100% 水平线）、点击节点与列表项选中及点画布清除、中英文案齐全、星图玻璃样式作用域，以及不包含 `backdrop-filter` / 大范围动态模糊的回归断言；`test/memory.test.js` 同步更新 `/dashboard` 的 `curve` 字段（`exponent: 1`、`steepness: 19`、`residual: 0.05`）与 `originSessionId`。**0.7.3 记忆补充**新增 `test/supplement.test.js`，覆盖工作区资格（零活跃且零归档、排除归档 / 删除）、可用旧会话筛选（安装边界之前、跳过归档 / 子代理 / 侧边 / 补充会话与无创建时间）、模型列表文本过滤与不可用报错、直接模式分块摘要 / 每会话游标 / 统一锚点 / position 0 权重 1、partial 与取消、agent 模式 attachSession / markSupplementSession / followup / whenIdle / reanchor / dispose、supplement 会话自动摘要跳过，以及 `/supplement/*` 路由、状态码与中英文字典键。
 
 主要文件：
 
@@ -667,14 +667,14 @@ node --check client.js
 - `lib/session-semantic.js`：读取实时会话模型、候选片段预算、经 DSH 的 `ctx.llm` 做候选相关性重排、响应校验。
 - `lib/transfer.js`：导出 bundle 生成、路径解析、文件写入、导入校验 / 冲突处理；导入活跃记忆重置为满权重，不带入或不迁移遗忘进度。
 - `lib/web.js`：DSH Web 服务路由（前缀 `/api/rgdsgz/dsh-memory`）与 JSON API handler；接口入口先到期结算。
-- `lib/context.js`：工作区归属与安装边界判定。
+- `lib/context.js`：工作区归属与安装边界判定；工作区本地目录解析（`workspace.path` 优先，其次 `workspaceRegistry.environments.mainDirectory(defaultEnvironmentId)` 与目录资源回退）。
 - `lib/prompt.js`：系统提示中的记忆索引（约 6000 字符上限，固定优先），渲染前结算到期记忆并注入当前周期与复习规则。
 - `lib/transcript.js`：只提取直接用户文本与助手文本；明确“记住”请求与“回忆问句”检测（`isRecallQuestion` / `summarySkipReason`）。
 - `lib/summarizer.js`：通过 `ctx.llm` 调用当前会话模型并写回记忆（先结算、只提供活跃索引 / 记忆，跳过手动保存、纯记忆查询与纯回忆问句回合，拒绝归档 / 未知 id 与归档标题）。
 - `lib/supplement.js`：记忆补充管理器——零记忆工作区与可用旧会话筛选、DSH 模型列表与可用性校验、直接模式分块摘要（每会话游标、统一锚点）与 agent 模式（进入工作区自行 `memory_save`、supplement 会话标记与重锚）、任务状态 / 取消 / dispose。
 - `lib/tools.js`：四个记忆工具的定义；入口结算，search 命中 / read / save 更新触发 `markReviewed`。
 - `client.js`：设置页 UI（自动摘要、记忆周期与复习、语义检索配置、记忆星图仪表盘：工作区卡片与下拉、会话拓扑、单条遗忘曲线、活跃记忆列表、导出导入；新建 / 关闭记忆按钮、记忆浏览器、记忆归档区、记忆补充视图；中英双语）。
-- `test/memory.test.js`、`test/features.test.js`：核心存储、Web API、遗忘曲线与设置页测试；`test/workspace-picker.test.js`：工作区选择器交互测试；`test/dashboard-interaction.test.js`：星图拓扑、单条曲线、权重格式与玻璃样式回归测试；`test/workspace-lifecycle.test.js`：0.7.3 工作区归档 / 删除 / 墓碑、助手门控与摘要竞态、归档区批量操作、固定高度滚动列表窗口与客户端静态断言；`test/supplement.test.js`：记忆补充的资格 / 会话过滤 / 模式 / 锚点 / 取消 / 路由与字典键测试；`test/helpers/client-harness.mjs`：无依赖的轻量 DOM 渲染 harness。当前共 107 项测试。
+- `test/memory.test.js`、`test/features.test.js`：核心存储、Web API、遗忘曲线与设置页测试；`test/workspace-picker.test.js`：工作区选择器交互测试；`test/dashboard-interaction.test.js`：星图拓扑、单条曲线、权重格式与玻璃样式回归测试；`test/workspace-lifecycle.test.js`：0.7.3 工作区归档 / 删除 / 墓碑、助手门控与摘要竞态、归档区批量操作、固定高度滚动列表窗口与客户端静态断言；`test/supplement.test.js`：记忆补充的资格 / 会话过滤 / 模式 / 锚点 / 取消 / 路由与字典键测试；`test/helpers/client-harness.mjs`：无依赖的轻量 DOM 渲染 harness。当前共 109 项测试。
 - [docs/DETAIL.md](docs/DETAIL.md)：英文简要设计说明。
 
 验证记录（2026-12-26，DSH Desktop `0.3.0-rc.5`，0.1.x 版本）：
