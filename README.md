@@ -4,7 +4,7 @@ DSH Desktop 专用的本地工作区记忆插件：同一个 DSH 工作区里的
 
 仓库：<https://github.com/rgdsgz/dsh-memory> · npm：`@rgdsgz/dsh-memory` · License：GPL-3.0-only（GPLv3） · 反馈：<https://github.com/rgdsgz/dsh-memory/issues/new/choose>
 
-> **版本说明**：当前版本为 `0.7.3`（见 `package.json`）。各版本的更新历史见 [GitHub Releases](https://github.com/rgdsgz/dsh-memory/releases)。协议为 GPL-3.0-only。运行环境：DSH Desktop `0.4.0-rc.2`（`desktop` profile）。
+> **版本说明**：当前版本为 `0.7.4`（见 `package.json`）。各版本的更新历史见 [GitHub Releases](https://github.com/rgdsgz/dsh-memory/releases)。协议为 GPL-3.0-only。运行环境：DSH Desktop `0.4.0-rc.2`（`desktop` profile）。
 
 ## 目录
 
@@ -691,4 +691,4 @@ node --check client.js
 
 本仓库当前及后续版本采用 **GNU General Public License v3.0 only**（GPL-3.0-only，简称 GPLv3）。你可以按照 GPLv3 使用、修改和再分发本软件；分发时须保留版权与许可声明，并按 GPLv3 提供完整对应源码。本软件按“现状”提供，不附带任何担保。完整条款见 [LICENSE](LICENSE)，版权与声明见 [NOTICE](NOTICE)。
 
-此前已经发布的旧版本仍按各自发布时随包的协议（旧版本曾使用 Apache-2.0）授权；协议变更不追溯已发布的版本。自 0.6.0 起本仓库采用 GPL-3.0-only，`package.json` 版本号为 `0.7.3`。
+此前已经发布的旧版本仍按各自发布时随包的协议（旧版本曾使用 Apache-2.0）授权；协议变更不追溯已发布的版本。自 0.6.0 起本仓库采用 GPL-3.0-only，`package.json` 版本号为 `0.7.4`。
