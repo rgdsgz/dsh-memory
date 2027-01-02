@@ -4,7 +4,7 @@ DSH Memory gives each DSH Desktop **workspace** a local, durable memory that
 its sessions can read and update, plus a settings page where the user can
 manage memories and copy selected memories to another machine.
 
-Current version: **0.6.1** (`package.json`), licensed **GPL-3.0-only**.
+Current version: **0.7.4** (`package.json`), licensed **GPL-3.0-only**.
 
 ## How it works
 
@@ -539,6 +539,40 @@ meeting and travel memories, replacing screenshots that had shown real local
 memory data. The suite now has **86** passing tests, including zigzag
 polyline layout, dense-arm marker shrinking, selected-arm highlighting and
 dashboard workspace search assertions.
+
+Version 0.7.2 is a compatibility-metadata release: `engines.dsh` widens to
+`>=0.0.0-0 <=0.4.0-rc.2`, declaring every published DSH version up to
+`0.4.0-rc.2` compatible. No functional or UI changes.
+
+Version 0.7.3 adds workspace-level archive and permanent delete, a dedicated
+memory archive area, and "Memory supplement": whole-archived workspaces are
+hidden from pickers and the dashboard and are silenced for assistants (no
+prompt injection, tools refuse, automatic summaries pause without writing or
+advancing cursors) while their data stays on disk and can be restored from the
+archive area; deleting a workspace permanently removes only this plugin's data
+for it, leaves a tombstone in `state.json`, and leaves DSH workspaces, sessions
+and files untouched. Archived memories are visible only in the archive area,
+where the user can restore or permanently delete them (single or batch), and
+the main memory browser lists active memories only inside a fixed-height 480px
+scrolling window. Workspace names use title → path → unnamed, numbered when
+duplicated or unnamed, and legacy empty shell directories with no name, path or
+memories are hidden (files kept). Memory supplement targets workspaces with no
+active or archived memories and at least one usable session created before
+plugin installation: the default direct mode summarizes old session text with a
+chosen DSH model in ~18,000-character chunks and saves memories with one shared
+anchor (position 0, full weight 1); the optional agent mode lets an agent enter
+the workspace and call `memory_save` without reading old transcripts (its
+session is excluded from automatic summaries). New REST routes:
+`GET /supplement/workspaces`, `GET /supplement/models`, `GET /supplement/status`,
+`POST /supplement/start`, `POST /supplement/cancel`. The suite now has **107**
+passing tests, including the new `test/workspace-lifecycle.test.js` and
+`test/supplement.test.js`.
+
+Version 0.7.4 is a compatibility-only release: `engines.dsh` becomes
+`>=0.0.0-0 <=0.4.1-alpha.2`, adding `0.4.1-alpha.1` and `0.4.1-alpha.2` to the
+declared range. No functional changes; the 107-test suite still passes. The
+README current-version note was later synced to 0.7.4 in a docs-only commit
+without a release.
 
 Validated against DSH Desktop `0.4.0-rc.1` on 2026-12-27 in an isolated
 `desktop` profile (separate DSH_HOME, real DSH Web shell): the Settings → 记忆

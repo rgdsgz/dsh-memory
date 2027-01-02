@@ -1816,12 +1816,6 @@ window.__ModuleLoader__.load({
           }, [view, dashboardTick, dashboardWorkspaceId])
 
           useEffect(() => {
-            if (view !== 'dashboard' || !dashboardWorkspaceId) return undefined
-            const timer = window.setInterval(() => setDashboardTick(value => value + 1), 15000)
-            return () => window.clearInterval(timer)
-          }, [view, dashboardWorkspaceId])
-
-          useEffect(() => {
             if (view !== 'archive') return undefined
             let cancelled = false
             setArchiveLoading(true)
@@ -3295,6 +3289,12 @@ window.__ModuleLoader__.load({
             return () => window.clearInterval(timer)
           }, [view, dashboardWorkspaceId])
 
+          function refreshDashboard() {
+            dashRemainRef.current = 15
+            setDashRemain(15)
+            setDashboardTick(value => value + 1)
+          }
+
           useEffect(() => {
             setDashSelectedId('')
             setDashboardHoverState(null)
@@ -3740,7 +3740,7 @@ window.__ModuleLoader__.load({
                 h('button', {
                   type: 'button',
                   className: 'dshm-dash-refresh',
-                  onClick: () => setDashboardTick(value => value + 1),
+                  onClick: refreshDashboard,
                 },
                   h('span', { className: 'dshm-dash-refresh-icon', 'aria-hidden': 'true' }, '⟳'),
                   t('dashboardRefresh'),
@@ -3783,7 +3783,7 @@ window.__ModuleLoader__.load({
                   hero,
                   h('section', { key: 'err', className: 'dshm-dash-empty-state dshm-glass dshm-dash-panel' },
                     h('div', null, dashboardError),
-                    h('button', { type: 'button', className: 'dshm-btn', onClick: () => setDashboardTick(value => value + 1) }, t('dashboardRefresh')),
+                    h('button', { type: 'button', className: 'dshm-btn', onClick: refreshDashboard }, t('dashboardRefresh')),
                   ),
                 ])
               }
